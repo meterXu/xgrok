@@ -194,7 +194,7 @@ async function generateXgrokConf(serverDetail, webDetails, serviceDetails) {
     } else {
         const config = {
             serverAddr: serverDetail.domain,
-            serverPort: global.project.serverPort,
+            serverPort: serverDetail.serverPort,
             auth: {
                 method: global.project.auth.method,
                 token: global.project.auth.token,
