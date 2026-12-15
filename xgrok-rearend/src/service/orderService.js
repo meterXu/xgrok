@@ -36,45 +36,45 @@ export default class OrderService {
 
     async queryOrder(pagination, orderBy, orderModel) {
         const where = [
-            orderModel.pay_time_start && `a.payed_time >= '${orderModel.pay_time_start}'`,
-            orderModel.pay_time_end && `a.payed_time <= '${orderModel.pay_time_end}'`,
-            orderModel.created_time_start && `a.created_time >= ${orderModel.created_time_start}`,
-            orderModel.created_time_end && `a.created_time <= ${orderModel.created_time_end}`,
-            orderModel.trade_no && `a.trade_no like '%${orderModel.trade_no}%'`,
-            orderModel.pay_status && `a.pay_status = ${orderModel.pay_status}`,
-            orderModel.creator && `a.creator = '${orderModel.creator}'`,
-            orderModel.username && `c.username like '%${orderModel.username}%'`,
-            orderModel.is_manage===1?!isNullOrUndefined(orderModel.status)&&`a.status = ${orderModel.status}`:`a.status = ${status.enable}`,
-            orderModel.is_manage===1?!isNullOrUndefined(orderModel.is_delete)&&`a.is_delete=${orderModel.is_delete}`:`a.is_delete=${isDelete.false}`
-        ].filter(c => c).join(' and ')
-        const totalSql =`
+            orderModel.pay_time_start && Prisma.sql`a.payed_time >= ${orderModel.pay_time_start}`,
+            orderModel.pay_time_end && Prisma.sql`a.payed_time <= ${orderModel.pay_time_end}`,
+            orderModel.created_time_start && Prisma.sql`a.created_time >= ${orderModel.created_time_start}`,
+            orderModel.created_time_end && Prisma.sql`a.created_time <= ${orderModel.created_time_end}`,
+            orderModel.trade_no && Prisma.sql`a.trade_no like ${`%${orderModel.trade_no}%`}`,
+            orderModel.pay_status && Prisma.sql`a.pay_status = ${orderModel.pay_status}`,
+            orderModel.creator && Prisma.sql`a.creator = ${orderModel.creator}`,
+            orderModel.username && Prisma.sql`c.username like ${`%${orderModel.username}%`}`,
+            orderModel.is_manage===1?!isNullOrUndefined(orderModel.status)&&Prisma.sql`a.status = ${orderModel.status}`:Prisma.sql`a.status = ${status.enable}`,
+            orderModel.is_manage===1?!isNullOrUndefined(orderModel.is_delete)&&Prisma.sql`a.is_delete = ${orderModel.is_delete}`:Prisma.sql`a.is_delete = ${isDelete.false}`,
+        ].filter(Boolean)
+        const totalSql = Prisma.sql`
         select count(*) _all from ng_order a
         inner join ng_product b on a.product_id = b.id and b.status=${status.enable} and b.is_delete=${isDelete.false}
         left join oauth_users c on a.creator = c.id
-        ${where ? `where ${where}` : ''} `
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`
 
-        const querySql = `
+        const querySql = Prisma.sql`
         select a.id,a.trade_no,a.product_id,b.name,b.type,a.expired_time,a.pay_price,a.pay_num,a.pay_total_amount,a.pay_status,
                a.will_expire_notify_time,a.expired_notify_time,a.status,a.is_delete,
                a.created_time,a.payed_time,a.refund_time,a.remark,c.username,a.creator from ng_order a
         inner join ng_product b on a.product_id = b.id and b.status=${status.enable} and b.is_delete=${isDelete.false}
         left join oauth_users c on a.creator = c.id
-        ${where ? `where ${where}` : ''}
-        order by a.sort asc,a.created_time desc  
-        limit ${(pagination.pageNumber - 1) * pagination.pageSize},${pagination.pageSize}
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
+        order by a.sort asc,a.created_time desc
+        limit ${(pagination.pageNumber - 1) * pagination.pageSize}, ${pagination.pageSize}
         `
-        let totalRes = await prisma.$queryRaw(Prisma.raw(totalSql))
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
+        let totalRes = await prisma.$queryRaw(totalSql)
+        let recordRes = await prisma.$queryRaw(querySql)
         return [totalRes[0]._all,recordRes]
     }
 
     async queryOrderList(orderQuery){
         const where = [
-            orderQuery.pay_status!==undefined && `pay_status = ${orderQuery.pay_status}`,
-            `status=${status.enable}`,
-            `is_delete=${isDelete.false}`
-        ].filter(c => c).join(' and ')
-        return await prisma.$queryRaw(Prisma.raw(`select * from ng_order ${where ? `where ${where}` : ''}`))
+            orderQuery.pay_status!==undefined && Prisma.sql`pay_status = ${orderQuery.pay_status}`,
+            Prisma.sql`status = ${status.enable}`,
+            Prisma.sql`is_delete = ${isDelete.false}`,
+        ].filter(Boolean)
+        return await prisma.$queryRaw(Prisma.sql`select * from ng_order ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`)
     }
 
     async detailOrder(orderModel) {
@@ -169,13 +169,13 @@ export default class OrderService {
     }
 
     async queryPayPlan(userId){
-        const querySql = `select b.name,b.type,a.expired_time,a.pay_status from ng_order a
+        const querySql = Prisma.sql`select b.name,b.type,a.expired_time,a.pay_status from ng_order a
                             inner join ng_product b on a.product_id = b.id and b.status=${status.enable} and b.is_delete=${isDelete.false}
-                            where a.creator='${userId}' 
+                            where a.creator=${userId}
                             and a.status=${status.enable} and a.is_delete=${isDelete.false} and a.pay_status in (${payStatus.paymentSuccess},${payStatus.paymentFinished})
                             and a.expired_time > unix_timestamp()*1000
                             order by a.created_time desc limit 0,1`
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
+        let recordRes = await prisma.$queryRaw(querySql)
         return recordRes.length>0?{
             ...VIPType.vip,
             plan:{
@@ -280,22 +280,22 @@ export default class OrderService {
     }
 
     async queryExpireTaskOrder(){
-        const expiresAfterOneDay=`SELECT a.id,a.creator,a.expired_time,c.username FROM ng_order a JOIN (
+        const expiresAfterOneDay=Prisma.sql`SELECT a.id,a.creator,a.expired_time,c.username FROM ng_order a JOIN (
 SELECT creator, MAX(expired_time) AS max_expired_time FROM ng_order
 WHERE status = 1 AND is_delete = 0 AND pay_status = 1 AND is_will_expire_notify = ${isNotify.no}  AND expired_time BETWEEN UNIX_TIMESTAMP()*1000 AND (UNIX_TIMESTAMP()+86400)*1000
 GROUP BY creator
 ) b ON a.creator = b.creator AND a.expired_time = b.max_expired_time
 left join oauth_users c on a.creator = c.id`
 
-        const itHasExpired = `select a.id,a.creator,a.expired_time,c.username from ng_order a JOIN (
+        const itHasExpired = Prisma.sql`select a.id,a.creator,a.expired_time,c.username from ng_order a JOIN (
 select a.creator,max(a.expired_time) max_expired_time from ng_order a
 where a.status=1 and a.is_delete=0  and a.pay_status=1 and is_expired_notify = ${isNotify.no} and a.expired_time<=UNIX_TIMESTAMP()*1000
 group by a.creator
 ) b ON a.creator = b.creator AND a.expired_time = b.max_expired_time
 left join oauth_users c on a.creator = c.id`
         return prisma.$transaction([
-            prisma.$queryRaw(Prisma.raw(expiresAfterOneDay)),
-            prisma.$queryRaw(Prisma.raw(itHasExpired))
+            prisma.$queryRaw(expiresAfterOneDay),
+            prisma.$queryRaw(itHasExpired)
         ])
     }
 

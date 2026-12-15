@@ -112,15 +112,15 @@ export default class TunnelServiceService {
      */
     async checkPort(domain,port,server_id,user_id,id,type=serviceType.tcp){
         return new Promise(async (resolve, reject) => {
-            let existSql = `select sum(num) num from (
-            select !count(*) num from ng_port_range where server_id='${server_id}' and (min_port <= ${port} and max_port >= ${port}) 
+            let existSql = Prisma.sql`select sum(num) num from (
+            select !count(*) num from ng_port_range where server_id=${server_id} and (min_port <= ${port} and max_port >= ${port})
             and is_delete=${isDelete.false} and status=${status.enable} and type=${type}
             union all
-            select count(*) num from ng_tunnel_service where remote_port=${port} and server_id='${server_id}' 
-            ${id?` and id!='${id}' `:""}
+            select count(*) num from ng_tunnel_service where remote_port=${port} and server_id=${server_id}
+            ${id?Prisma.sql` and id!=${id} `:Prisma.empty}
             and is_delete=${isDelete.false} and status=${status.enable} and type=${type}
             ) a`
-            let existRes = await prisma.$queryRaw(Prisma.raw(existSql))
+            let existRes = await prisma.$queryRaw(existSql)
             if(existRes.length>0&&parseInt(existRes[0]['num'])>0) {
                 resolve(false)
             }else{

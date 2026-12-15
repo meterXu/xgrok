@@ -13,15 +13,17 @@ let routers = []
 routers.push(oAuthRouter)
 routers.push(apiRouter)
 
-routers.forEach(_router=>{
+if (process.env.NODE_ENV !== 'production') {
+  routers.forEach(_router=>{
     _router.swagger({
-        title: 'xgrok Server',
-        description: 'API DOC',
-        version: '1.0.1',
-        swaggerHtmlEndpoint: '/swagger-html',
-        swaggerJsonEndpoint: '/swagger-json',
+      title: 'xgrok Server',
+      description: 'API DOC',
+      version: '1.0.1',
+      swaggerHtmlEndpoint: '/swagger-html',
+      swaggerJsonEndpoint: '/swagger-json',
     })
-})
+  })
+}
 
 apiRouter.mapDir(path.resolve(__dirname, '../controller/'))
 

@@ -11,14 +11,14 @@ export default class OAuthTokensService {
     async queryOAuthToken(query) {
         const oauthTokensModel = new OAuthTokensModel(query)
         let where = [
-            oauthTokensModel.access_token && `a.access_token = '${oauthTokensModel.access_token}'`,
-            oauthTokensModel.refresh_token && `a.refresh_token = '${oauthTokensModel.refresh_token}'`,
-            oauthTokensModel.refresh_token_expires_at && `a.refresh_token_expires_at >= '${oauthTokensModel.refresh_token_expires_at}'`,
-            oauthTokensModel.user_id && `a.user_id = '${oauthTokensModel.user_id}'`,
-            oauthTokensModel.client_id && `a.client_id = '${oauthTokensModel.client_id}'`
-        ].filter(c => c).join(' and ')
-        const querySql = `
-        select 
+            oauthTokensModel.access_token && Prisma.sql`a.access_token = ${oauthTokensModel.access_token}`,
+            oauthTokensModel.refresh_token && Prisma.sql`a.refresh_token = ${oauthTokensModel.refresh_token}`,
+            oauthTokensModel.refresh_token_expires_at && Prisma.sql`a.refresh_token_expires_at >= ${oauthTokensModel.refresh_token_expires_at}`,
+            oauthTokensModel.user_id && Prisma.sql`a.user_id = ${oauthTokensModel.user_id}`,
+            oauthTokensModel.client_id && Prisma.sql`a.client_id = ${oauthTokensModel.client_id}`,
+        ].filter(Boolean)
+        const querySql = Prisma.sql`
+        select
         a.id,
         a.access_token,
         a.access_token_expires_at,
@@ -36,9 +36,9 @@ export default class OAuthTokensService {
         inner join oauth_clients c on a.client_id = c.id and c.status=${status.enable} and c.is_delete=${isDelete.false}
         inner join oauth_user_role d on d.user_id = b.id and d.status=${status.enable} and d.is_delete=${isDelete.false}
         inner join oauth_role e on e.id = d.role_id and e.status=${status.enable} and e.is_delete=${isDelete.false}
-        ${where ? `where ${where}` : ''}
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
         `
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
+        let recordRes = await prisma.$queryRaw(querySql)
         if(recordRes.length){
             return {
                 id:recordRes[0].id,
@@ -115,17 +115,18 @@ export default class OAuthTokensService {
 
     async queryToken(pagination,orderBy,tokenQuery){
         const where = [
-            tokenQuery.access_token_expires_at_end && `a.access_token_expires_at <= '${tokenQuery.access_token_expires_at_end}'`
-        ].filter(c => c).join(' and ')
-        const totalSql = `select count(*) _all from oauth_tokens a
-                                 ${where ? `where ${where}` : ''} `
-        const querySql = `
+            tokenQuery.access_token_expires_at_end && Prisma.sql`a.access_token_expires_at <= ${tokenQuery.access_token_expires_at_end}`,
+        ].filter(Boolean)
+        const totalSql = Prisma.sql`
+        select count(*) _all from oauth_tokens a
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`
+        const querySql = Prisma.sql`
         select * from oauth_tokens a
-        ${where ? `where ${where}` : ''}
-        limit ${(pagination.pageNumber - 1) * pagination.pageSize},${pagination.pageSize}
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
+        limit ${(pagination.pageNumber - 1) * pagination.pageSize}, ${pagination.pageSize}
         `
-        let totalRes = await prisma.$queryRaw(Prisma.raw(totalSql))
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
+        let totalRes = await prisma.$queryRaw(totalSql)
+        let recordRes = await prisma.$queryRaw(querySql)
         return [totalRes[0]._all,recordRes]
     }
     async delToken(id){

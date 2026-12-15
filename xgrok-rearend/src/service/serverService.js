@@ -14,7 +14,7 @@ export default class ServerService {
 
     async queryServer(pagination, orderBy, serverQuery, creatorId,clientId) {
         const where = modelToWhere(serverQuery, 'a.')
-        const query = `select a.*,
+        const query = Prisma.sql`select a.*,
                               b.web_tunnel_count,
                               c.service_tunnel_count,
                               d.user_web_tunnel_count,
@@ -38,8 +38,8 @@ export default class ServerService {
                                                     left join ng_tunnel_web b
                                                               on a.id = b.server_id and b.is_delete = 0 and
                                                                  b.status = 1 and
-                                                                 b.creator = '${creatorId}' and
-                                                                 b.client_id = '${clientId}'
+                                                                 b.creator = ${creatorId} and
+                                                                 b.client_id = ${clientId}
                                            group by a.id) d on a.id = d.id
                                 left join (select a.id,
                                                   count(b.id) user_service_tunnel_count
@@ -47,22 +47,22 @@ export default class ServerService {
                                                     left join ng_tunnel_service b
                                                               on a.id = b.server_id and b.is_delete = 0 and
                                                                  b.status = 1 and
-                                                                 b.creator = '${creatorId}' and
-                                                                 b.client_id = '${clientId}'
+                                                                 b.creator = ${creatorId} and
+                                                                 b.client_id = ${clientId}
                                            group by a.id) e on a.id = e.id
-                           ${where ? `where ${where}` : ''}
+                           ${where ? Prisma.sql`where ${where}` : Prisma.empty}
                        order by a.sort asc,a.created_time desc
                            limit ${(pagination.pageNumber - 1) * pagination.pageSize}, ${pagination.pageSize}`
         return await prisma.$transaction([
             prisma.Server.count({
                 where: serverQuery
             }),
-            prisma.$queryRaw(Prisma.raw(query)),
+            prisma.$queryRaw(query),
         ])
     }
 
     async detailServer(serverModel,creatorId,clientId) {
-        let query = await prisma.$queryRaw(Prisma.raw(`select a.*,
+        let query = await prisma.$queryRaw(Prisma.sql`select a.*,
                                              b.web_tunnel_count,
                                              c.service_tunnel_count,
                                              d.user_web_tunnel_count,
@@ -85,8 +85,8 @@ export default class ServerService {
                                                                    left join ng_tunnel_web b
                                                                              on a.id = b.server_id and
                                                                                 b.is_delete = 0 and b.status = 1 and
-                                                                                b.creator = '${creatorId}' and
-                                                                                b.client_id = '${clientId}'
+                                                                                b.creator = ${creatorId} and
+                                                                                b.client_id = ${clientId}
                                                           group by a.id) d on a.id = d.id
                                                left join (select a.id,
                                                                  count(b.id) user_service_tunnel_count
@@ -94,10 +94,10 @@ export default class ServerService {
                                                                    left join ng_tunnel_service b
                                                                              on a.id = b.server_id and
                                                                                 b.is_delete = 0 and b.status = 1 and
-                                                                                b.creator = '${creatorId}' and
-                                                                                b.client_id = '${clientId}'
+                                                                                b.creator = ${creatorId} and
+                                                                                b.client_id = ${clientId}
                                                           group by a.id) e on a.id = e.id
-                                      where a.id = '${serverModel.id}'`))
+                                      where a.id = ${serverModel.id}`)
         return query.length>0?query[0]:null
     }
 

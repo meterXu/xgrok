@@ -17,24 +17,20 @@ export default class OAuthUsersService {
     async queryOAuthUsers(query) {
         let oauthUsersModel = new OAuthUsersModel(query)
         let where = [
-            oauthUsersModel.username && `a.username = '${oauthUsersModel.username}'`,
-            `a.is_delete = ${isDelete.false}`,
-        ].filter(c => c).join(' and ')
-
-        let querySql = `
+            oauthUsersModel.username && Prisma.sql`a.username = ${oauthUsersModel.username}`,
+            Prisma.sql`a.is_delete = ${isDelete.false}`,
+        ].filter(Boolean)
+        let querySql = Prisma.sql`
             select a.id,a.username,a.password,a.nickname,a.created_time,c.type,a.status from oauth_users a
             inner join oauth_user_role b on a.id=b.user_id and b.is_delete=${isDelete.false} and b.status=${status.enable}
             inner join oauth_role c on c.id=b.role_id and c.is_delete=${isDelete.false} and c.status=${status.enable}
-            ${where ? `where ${where}` : ''}`
-
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
-
+            ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`
+        let recordRes = await prisma.$queryRaw(querySql)
         if(recordRes.length>0){
             return recordRes[0]
         }else{
             return null
         }
-
     }
 
     async register(userModel,validateCode){
@@ -120,32 +116,32 @@ export default class OAuthUsersService {
 
     async query(pagination, orderBy, oauthUsersModel){
         const where = [
-            oauthUsersModel.pay_time_start && `a.created_time >= '${oauthUsersModel.created_time_start}'`,
-            oauthUsersModel.pay_time_end && `a.created_time <= '${oauthUsersModel.created_time_end}'`,
-            oauthUsersModel.username && `a.username like '%${oauthUsersModel.username}%'`,
-            !isNullOrUndefined(oauthUsersModel.status) && `a.status='${oauthUsersModel.status}'`,
-            !isNullOrUndefined(oauthUsersModel.is_delete) && `a.is_delete='${oauthUsersModel.is_delete}'`
-        ].filter(c => c).join(' and ')
+            oauthUsersModel.created_time_start && Prisma.sql`a.created_time >= ${oauthUsersModel.created_time_start}`,
+            oauthUsersModel.created_time_end && Prisma.sql`a.created_time <= ${oauthUsersModel.created_time_end}`,
+            oauthUsersModel.username && Prisma.sql`a.username like ${`%${oauthUsersModel.username}%`}`,
+            !isNullOrUndefined(oauthUsersModel.status) && Prisma.sql`a.status = ${oauthUsersModel.status}`,
+            !isNullOrUndefined(oauthUsersModel.is_delete) && Prisma.sql`a.is_delete = ${oauthUsersModel.is_delete}`,
+        ].filter(Boolean)
 
-        const totalSql =   `
+        const totalSql = Prisma.sql`
         select count(*) _all from oauth_users a
         left join oauth_user_role b on a.id=b.user_id
         left join oauth_role c on c.id = b.role_id
-        ${where ? `where ${where}` : ''} `
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`
 
-        const querySql = `
+        const querySql = Prisma.sql`
         select a.id,c.id as role_id,a.username,a.created_time,c.name as role_name,a.nickname,count(distinct d.id) web_count,count(distinct e.id) service_count,a.is_delete,a.status from oauth_users a
         left join oauth_user_role b on a.id=b.user_id
         left join oauth_role c on c.id = b.role_id
         left join ng_tunnel_web d on a.id=d.creator and d.is_delete=0 and d.status=1
         left join ng_tunnel_service e on a.id=e.creator and e.is_delete=0 and e.status=1
-        ${where ? `where ${where}` : ''}
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
         group by a.id,role_id,a.username,a.created_time,role_name,a.nickname,a.is_delete,a.status
         order by a.sort asc,a.created_time desc
-        limit ${(pagination.pageNumber - 1) * pagination.pageSize},${pagination.pageSize}
+        limit ${(pagination.pageNumber - 1) * pagination.pageSize}, ${pagination.pageSize}
         `
-        let totalRes = await prisma.$queryRaw(Prisma.raw(totalSql))
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
+        let totalRes = await prisma.$queryRaw(totalSql)
+        let recordRes = await prisma.$queryRaw(querySql)
         return [totalRes[0]._all,recordRes]
     }
 

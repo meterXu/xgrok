@@ -1,6 +1,7 @@
 import moment from "moment";
 import {isDelete, payStatus, serviceType, status} from "./enum.js";
 import {AlipaySdk} from "alipay-sdk";
+import {Prisma} from "@prisma/client";
 import config from "../config.js";
 import fs from "fs";
 import path from "path";
@@ -242,19 +243,21 @@ export function initLog() {
  */
 export function modelToWhere(model, prefix="") {
     const modelPros = Object.entries(model);
-    return modelPros.filter(c=> !isEmpty(c[1])).map(([key, value]) => {
+    const where = modelPros.filter(c=> !isEmpty(c[1])).map(([key, value]) => {
+        const col = Prisma.raw(`${prefix}${key}`)
         if (typeof value === 'string') {
-            return `${prefix}${key} = '${value}'`
+            return Prisma.sql`${col} = ${value}`
         } else if (typeof value === 'number') {
-            return `${prefix}${key} = ${value}`
+            return Prisma.sql`${col} = ${value}`
         } else if (typeof value === 'boolean') {
-            return `${prefix}${key} = ${value?1:0}`
+            return Prisma.sql`${col} = ${value?1:0}`
         } else if (typeof value === 'object' && value.contains) {
-            return `${prefix}${key} like '%${value.contains}%'`
+            return Prisma.sql`${col} like ${`%${value.contains}%`}`
         } else {
             return null
         }
-    }).filter(c=>c).join(' and ')
+    }).filter(c=>c)
+    return where.length ? Prisma.join(where, " AND ") : null
 }
 
 export function getQueryVariable(url,name) {

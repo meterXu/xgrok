@@ -19,27 +19,27 @@ export default class UserService {
     }
 
     async queryTunnelWebConfig(serverId, userId, clientId) {
-        let querySql = `
+        let querySql = Prisma.sql`
             select a.*
             from ng_tunnel_web a
-            where a.creator = '${userId}'
-              and server_id = '${serverId}'
-              and client_id = '${clientId}'
+            where a.creator = ${userId}
+              and server_id = ${serverId}
+              and client_id = ${clientId}
               and a.is_delete = ${isDelete.false}
             order by created_time desc, sort asc`
-        return prisma.$queryRaw(Prisma.raw(querySql))
+        return prisma.$queryRaw(querySql)
     }
 
     async queryTunnelServiceConfig(serverId, userId, clientId) {
-        let querySql = `
+        let querySql = Prisma.sql`
             select a.*
             from ng_tunnel_service a
-            where a.creator = '${userId}'
-              and server_id = '${serverId}'
-              and client_id = '${clientId}'
+            where a.creator = ${userId}
+              and server_id = ${serverId}
+              and client_id = ${clientId}
               and a.is_delete = ${isDelete.false}
             order by created_time desc, sort asc`
-        return prisma.$queryRaw(Prisma.raw(querySql))
+        return prisma.$queryRaw(querySql)
     }
 
     async checkTunnelNum(userId, server_id, client_id, type) {
@@ -55,47 +55,47 @@ export default class UserService {
 
     async queryTunnelCount(userId, serverId, clientId) {
         let where = [
-            `a.status = ${status.enable}`,
-            `a.is_delete = ${isDelete.false}`,
-            `b.status = ${status.enable}`,
-            `b.is_delete = ${isDelete.false}`,
-            userId && `a.creator = '${userId}'`,
-            serverId && `a.server_id = '${serverId}'`,
-            clientId && `a.client_id = '${clientId}'`
-        ].filter(c => c).join(' and ')
+            Prisma.sql`a.status = ${status.enable}`,
+            Prisma.sql`a.is_delete = ${isDelete.false}`,
+            Prisma.sql`b.status = ${status.enable}`,
+            Prisma.sql`b.is_delete = ${isDelete.false}`,
+            userId && Prisma.sql`a.creator = ${userId}`,
+            serverId && Prisma.sql`a.server_id = ${serverId}`,
+            clientId && Prisma.sql`a.client_id = ${clientId}`,
+        ].filter(Boolean)
         let whereAll = [
-            `a.status = ${status.enable}`,
-            `a.is_delete = ${isDelete.false}`,
-            `b.status = ${status.enable}`,
-            `b.is_delete = ${isDelete.false}`,
-            userId && `a.creator = '${userId}'`,
-            serverId && `a.server_id = '${serverId}'`
-        ].filter(c => c).join(' and ')
-        let webQuery = `select a.*
+            Prisma.sql`a.status = ${status.enable}`,
+            Prisma.sql`a.is_delete = ${isDelete.false}`,
+            Prisma.sql`b.status = ${status.enable}`,
+            Prisma.sql`b.is_delete = ${isDelete.false}`,
+            userId && Prisma.sql`a.creator = ${userId}`,
+            serverId && Prisma.sql`a.server_id = ${serverId}`,
+        ].filter(Boolean)
+        let webQuery = Prisma.sql`select a.*
                         from ng_tunnel_web a
                                  inner join ng_client b on a.client_id = b.id
-                            ${where ? `where ${where}` : ''}
+                            ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
                         order by b.hostname desc`
-        let webQueryAll = `select a.*
+        let webQueryAll = Prisma.sql`select a.*
                                  from ng_tunnel_web a
                                           inner join ng_client b on a.client_id = b.id
-                                     ${whereAll ? `where ${whereAll}` : ''}
+                                     ${whereAll.length ? Prisma.sql`where ${Prisma.join(whereAll, " AND ")}` : Prisma.empty}
                                  order by b.hostname desc`
-        let serviceQuery = `select a.*
+        let serviceQuery = Prisma.sql`select a.*
                             from ng_tunnel_service a
                                      inner join ng_client b on a.client_id = b.id
-                                ${where ? `where ${where}` : ''}
+                                ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
                             order by b.hostname desc`
-        let serviceQueryAll = `select a.*
+        let serviceQueryAll = Prisma.sql`select a.*
                                      from ng_tunnel_service a
                                               inner join ng_client b on a.client_id = b.id
-                                         ${whereAll ? `where ${whereAll}` : ''}
+                                         ${whereAll.length ? Prisma.sql`where ${Prisma.join(whereAll, " AND ")}` : Prisma.empty}
                                      order by b.hostname desc`
         let queryRes = await prisma.$transaction([
-            prisma.$queryRaw(Prisma.raw(webQuery)),
-            prisma.$queryRaw(Prisma.raw(serviceQuery)),
-            prisma.$queryRaw(Prisma.raw(webQueryAll)),
-            prisma.$queryRaw(Prisma.raw(serviceQueryAll)),
+            prisma.$queryRaw(webQuery),
+            prisma.$queryRaw(serviceQuery),
+            prisma.$queryRaw(webQueryAll),
+            prisma.$queryRaw(serviceQueryAll),
         ])
         return {
             web: queryRes[0],
@@ -107,13 +107,14 @@ export default class UserService {
 
     async queryManageTunnelWebConfig(pagination, userId) {
         const where = [
-            `a.status = ${status.enable}`,
-            `a.is_delete = ${isDelete.false}`,
-            `a.creator='${userId}'`
-        ].filter(c => c).join(' and ')
-        const totalSql = `select count(a.id) _all
-                          from ng_tunnel_web a ${where ? `where ${where}` : ''}`
-        let querySql = `select a.id,
+            Prisma.sql`a.status = ${status.enable}`,
+            Prisma.sql`a.is_delete = ${isDelete.false}`,
+            Prisma.sql`a.creator = ${userId}`,
+        ].filter(Boolean)
+        const totalSql = Prisma.sql`
+        select count(a.id) _all from ng_tunnel_web a
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`
+        let querySql = Prisma.sql`select a.id,
                                b.name    server_name,
                                b.id   as server_id,
                                c.hostname,
@@ -131,23 +132,24 @@ export default class UserService {
                         from ng_tunnel_web as a
                                  left join ng_server b on a.server_id = b.id
                                  left join ng_client c on a.client_id = c.id
-                            ${where ? `where ${where}` : ''}
+                            ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
                         order by a.created_time desc
                             limit ${(pagination.pageNumber - 1) * pagination.pageSize}, ${pagination.pageSize}`
-        let totalRes = await prisma.$queryRaw(Prisma.raw(totalSql))
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
+        let totalRes = await prisma.$queryRaw(totalSql)
+        let recordRes = await prisma.$queryRaw(querySql)
         return [totalRes[0]._all, recordRes]
     }
 
     async queryManageTunnelServiceConfig(pagination, userId) {
         const where = [
-            `a.status = ${status.enable}`,
-            `a.is_delete = ${isDelete.false}`,
-            `a.creator='${userId}'`
-        ].filter(c => c).join(' and ')
-        const totalSql = `select count(a.id) _all
-                          from ng_tunnel_service a ${where ? `where ${where}` : ''}`
-        let querySql = `select a.id,
+            Prisma.sql`a.status = ${status.enable}`,
+            Prisma.sql`a.is_delete = ${isDelete.false}`,
+            Prisma.sql`a.creator = ${userId}`,
+        ].filter(Boolean)
+        const totalSql = Prisma.sql`
+        select count(a.id) _all from ng_tunnel_service a
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`
+        let querySql = Prisma.sql`select a.id,
                                b.name    server_name,
                                b.id   as server_id,
                                c.hostname,
@@ -164,11 +166,11 @@ export default class UserService {
                         from ng_tunnel_service as a
                                  left join ng_server b on a.server_id = b.id
                                  left join ng_client c on a.client_id = c.id
-                            ${where ? `where ${where}` : ''}
+                            ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
                         order by a.created_time desc
                             limit ${(pagination.pageNumber - 1) * pagination.pageSize}, ${pagination.pageSize}`
-        let totalRes = await prisma.$queryRaw(Prisma.raw(totalSql))
-        let recordRes = await prisma.$queryRaw(Prisma.raw(querySql))
+        let totalRes = await prisma.$queryRaw(totalSql)
+        let recordRes = await prisma.$queryRaw(querySql)
         return [totalRes[0]._all, recordRes]
     }
 
@@ -205,58 +207,60 @@ export default class UserService {
 
     async validateServerNameAndSecret(serverId,serverName,secretKey) {
         let where = [
-            `a.server_id = '${serverId}'`,
-            `a.name = '${serverName}'`,
-            `a.secret_key = '${secretKey}'`,
-        ].filter(c => c).join(' and ')
-        let totalSql = `select count(a.id) _all from ng_tunnel_service a ${where ? `where ${where}` : ''}`
-        let totalRes = await prisma.$queryRaw(Prisma.raw(totalSql))
+            Prisma.sql`a.server_id = ${serverId}`,
+            Prisma.sql`a.name = ${serverName}`,
+            Prisma.sql`a.secret_key = ${secretKey}`,
+        ].filter(Boolean)
+        let totalSql = Prisma.sql`
+        select count(a.id) _all from ng_tunnel_service a
+        ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`
+        let totalRes = await prisma.$queryRaw(totalSql)
         return totalRes[0]._all>0
     }
 
     async queryTunnelStatistics(userId, serverId, clientId){
         let where = [
-            `a.status = ${status.enable}`,
-            `a.is_delete = ${isDelete.false}`,
-            `b.status = ${status.enable}`,
-            `b.is_delete = ${isDelete.false}`,
-            userId && `a.creator = '${userId}'`,
-            serverId && `a.server_id = '${serverId}'`,
-            clientId && `a.client_id = '${clientId}'`
-        ].filter(c => c).join(' and ')
+            Prisma.sql`a.status = ${status.enable}`,
+            Prisma.sql`a.is_delete = ${isDelete.false}`,
+            Prisma.sql`b.status = ${status.enable}`,
+            Prisma.sql`b.is_delete = ${isDelete.false}`,
+            userId && Prisma.sql`a.creator = ${userId}`,
+            serverId && Prisma.sql`a.server_id = ${serverId}`,
+            clientId && Prisma.sql`a.client_id = ${clientId}`,
+        ].filter(Boolean)
         let whereAll = [
-            `a.status = ${status.enable}`,
-            `a.is_delete = ${isDelete.false}`,
-            `b.status = ${status.enable}`,
-            `b.is_delete = ${isDelete.false}`,
-            userId && `a.creator = '${userId}'`,
-            serverId && `a.server_id = '${serverId}'`
-        ].filter(c => c).join(' and ')
-        let webQuery = `select count(a.id) as num
+            Prisma.sql`a.status = ${status.enable}`,
+            Prisma.sql`a.is_delete = ${isDelete.false}`,
+            Prisma.sql`b.status = ${status.enable}`,
+            Prisma.sql`b.is_delete = ${isDelete.false}`,
+            userId && Prisma.sql`a.creator = ${userId}`,
+            serverId && Prisma.sql`a.server_id = ${serverId}`,
+        ].filter(Boolean)
+        let webQuery = Prisma.sql`select count(a.id) as num
                         from ng_tunnel_web a
                                  inner join ng_client b on a.client_id = b.id
-                            ${where ? `where ${where}` : ''}
+                            ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
                         order by b.hostname desc`
-        let webQueryAll = `select count(a.id) as num
+        let webQueryAll = Prisma.sql`select count(a.id) as num
                                  from ng_tunnel_web a
                                           inner join ng_client b on a.client_id = b.id
-                                     ${whereAll ? `where ${whereAll}` : ''}
+                                     ${whereAll.length ? Prisma.sql`where ${Prisma.join(whereAll, " AND ")}` : Prisma.empty}
                                  order by b.hostname desc`
-        let serviceQuery = `select count(a.id) as num
+        let serviceQuery = Prisma.sql`select count(a.id) as num
                             from ng_tunnel_service a
                                      inner join ng_client b on a.client_id = b.id
-                                ${where ? `where ${where}` : ''}
+                                ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}
                             order by b.hostname desc`
-        let serviceQueryAll = `select count(a.id) as num
+        let serviceQueryAll = Prisma.sql`select count(a.id) as num
                                      from ng_tunnel_service a
                                               inner join ng_client b on a.client_id = b.id
-                                         ${whereAll ? `where ${whereAll}` : ''}
+                                         ${whereAll.length ? Prisma.sql`where ${Prisma.join(whereAll, " AND ")}` : Prisma.empty}
                                      order by b.hostname desc`
         let queryRes = await prisma.$transaction([
-            prisma.$queryRaw(Prisma.raw(webQuery)),
-            prisma.$queryRaw(Prisma.raw(serviceQuery)),
-            prisma.$queryRaw(Prisma.raw(webQueryAll)),
-            prisma.$queryRaw(Prisma.raw(serviceQueryAll)),
+            prisma.$queryRaw(webQuery),
+            prisma.$queryRaw(serviceQuery),
+            prisma.$queryRaw(webQueryAll),
+            prisma.$queryRaw(serviceQueryAll),
         ])
         return {
             web: queryRes[0][0]['num'],
