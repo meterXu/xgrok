@@ -49,3 +49,5 @@ xgrok-client-web/web
 xgrok-client-web/execute
 xgrok-client-web/.env.development
 xgrok-client-web/.env.production
+*.crt
+*.pem
