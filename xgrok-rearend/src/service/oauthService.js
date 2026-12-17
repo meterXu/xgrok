@@ -40,16 +40,21 @@ export default class OAuthService{
     async refreshToken(body){
         let token = await this.oauthTokensService.queryOAuthToken(body)
         if(token&&token.refreshTokenExpiresAt.valueOf() >= new Date().valueOf()){
-            // 删除旧的 token 行（消耗掉当前 refresh_token）
-            await this.oauthTokensService.delToken(token.id)
-            // 生成新的 token 对并插入新行
+            // 生成新的 token 对
             let accessToken = Model.createNewToken()
             let refreshToken  = Model.createNewToken('refreshToken')
+            const now = new Date().valueOf()
+            try{
+                // 事务内原子轮换：删除旧 token 行（消耗掉当前 refresh_token）并插入新行，避免并发重放
+                await this.oauthTokensService.rotateToken(token, accessToken, refreshToken, now)
+            }catch(e){
+                // 并发重放等场景下轮换失败，视为 refresh_token 无效
+                return null
+            }
             token.accessToken = accessToken.value
             token.refreshToken = refreshToken.value
             token.accessTokenExpiresAt  = accessToken.expiresTime.valueOf()
             token.refreshTokenExpiresAt  = refreshToken.expiresTime.valueOf()
-            await this.oauthTokensService.createOAuthToken(token)
             return token
         }else{
             return null
@@ -58,7 +63,12 @@ export default class OAuthService{
     }
     compareSignature(ctx){
         const {password,client_secret,timestamp,signature} = ctx.request.body
-        if(Math.abs(new Date().valueOf()-parseInt(timestamp))> config.timestampDiff){
+        const timestampNum = parseInt(timestamp)
+        // 显式拒绝缺失/非数字时间戳
+        if(!Number.isFinite(timestampNum)){
+            return new ResultModel(null,'timestamp超时！',false,500)
+        }
+        if(Math.abs(new Date().valueOf()-timestampNum)> config.timestampDiff){
             return new ResultModel(null,'timestamp超时！',false,500)
         }else{
             const _signature = md5(password+client_secret+timestamp)

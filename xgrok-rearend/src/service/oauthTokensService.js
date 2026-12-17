@@ -137,11 +137,50 @@ export default class OAuthTokensService {
         });
     }
 
-    detailToken(token){
-        return prisma.OAuthTokens.findFirst({
-            where:{
-                access_token:token
+    async deleteTokensByUserId(userId){
+        return prisma.OAuthTokens.deleteMany({
+            where: {
+                user_id: userId
             }
+        });
+    }
+
+    async rotateToken(token, accessToken, refreshToken, now){
+        // 交互式事务：条件删除旧行（并发下仅一次成功）与插入新行原子完成
+        return prisma.$transaction(async (tx) => {
+            const delRes = await tx.OAuthTokens.deleteMany({
+                where: {
+                    id: token.id,
+                    refresh_token: token.refreshToken
+                }
+            })
+            if(delRes.count !== 1){
+                throw new Error('refresh_token 已使用')
+            }
+            return tx.OAuthTokens.create({
+                data:{
+                    id:randomUUID(),
+                    access_token:accessToken.value,
+                    access_token_expires_at:accessToken.expiresTime.valueOf(),
+                    client_id:token.client.id,
+                    refresh_token:refreshToken.value,
+                    refresh_token_expires_at:refreshToken.expiresTime.valueOf(),
+                    user_id:token.user.id,
+                    created_time:now,
+                }
+            })
         })
+    }
+
+    async detailToken(token){
+        // 校验 access_token 未过期、用户/客户端均启用，防止过期 token 建连
+        const rows = await prisma.$queryRaw`
+            select a.id, a.access_token, a.access_token_expires_at, a.client_id, a.user_id
+            from oauth_tokens a
+            inner join oauth_users b on a.user_id = b.id and b.status=${status.enable} and b.is_delete=${isDelete.false}
+            inner join oauth_clients c on a.client_id = c.id and c.status=${status.enable} and c.is_delete=${isDelete.false}
+            where a.access_token = ${token} and a.access_token_expires_at > ${new Date().valueOf()}
+            limit 1`
+        return rows.length ? rows[0] : null
     }
 }

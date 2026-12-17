@@ -11,8 +11,9 @@ import PaginationModel from "../../model/sys/paginationModel.js";
 import OrderByModel from "../../model/sys/orderByModel.js";
 import OAuthTokensService from "../../service/oauthTokensService.js";
 import OAuthClientsService from '../../service/oauthClientsService.js'
-import {roleType} from "../../utils/enum.js";
+import {roleType, status, isDelete} from "../../utils/enum.js";
 import Model from "../password/Model.js";
+import {isEmail} from "../../utils/index.js";
 const moment = require('moment');
 
 const tag = tags(['OAuth2.0'])
@@ -76,11 +77,26 @@ export default class OAuthController{
     @query({email:{type: "string", required: true, description: '邮箱',nullable: false},
                 type:{type: "number", required: false, description: '类型',nullable: true}})
     async sendValidateCode(ctx){
+        const email = ctx.validatedQuery.email
+        // 邮箱格式校验，避免被用于轰炸任意地址
+        if(!isEmail(email)){
+            return ctx.result(new ResultModel(null,'邮箱格式不正确',false))
+        }
+        // 发送频率限制：60 秒内同一邮箱只允许发送一次
+        const recentModel = new EmailModel({email})
+        recentModel.created_time = { gt: new Date().valueOf() - 60 * 1000 }
+        const recentRes = await this.emailService.queryEmail(new PaginationModel({pageNumber:1,pageSize:1}),new OrderByModel({}),recentModel)
+        if(recentRes[1].length>0){
+            return ctx.result(new ResultModel(null,'发送过于频繁，请稍后再试',false))
+        }
         const emailModel = new EmailModel(ctx.validatedQuery)
         const type = ctx.validatedQuery.type
         emailModel.expire_time = {
             gt: new Date().valueOf(),
         }
+        // 仅复用未消费、未删除的验证码，避免复用已消费 code 导致永远校验失败
+        emailModel.status = status.enable
+        emailModel.is_delete = isDelete.false
         const queryRes = await this.emailService.queryEmail(new PaginationModel({}),new OrderByModel({}),emailModel)
         if(queryRes[1].length>0){// 没过期，则不创建
             emailModel.code = queryRes[1][0].code
@@ -166,11 +182,12 @@ export default class OAuthController{
         const userModel = new UsersModel(ctx.validatedBody)
         const code = ctx.validatedBody.code
         if(await this._validateCode(userModel.username,code)){
-            await this.oAuthUsersService.changePwd(userModel,code)
-            return ctx.result(new ResultModel('',null,true))
-        }else{
-            return ctx.result(new ResultModel('验证码错误或已过期',false))
+            const changed = await this.oAuthUsersService.changePwd(userModel,code)
+            if(changed){
+                return ctx.result(new ResultModel('',null,true))
+            }
         }
+        return ctx.result(new ResultModel('验证码错误或已过期',false))
     }
 
     async _checkUserIsExist(username){
@@ -181,7 +198,8 @@ export default class OAuthController{
     async _validateCode(email,code){
         const emailQuery = new EmailModel({
             email:email,
-            code:code
+            code:code,
+            status: status.enable
         })
         return await this.oAuthUsersService.validateCode(emailQuery)
     }

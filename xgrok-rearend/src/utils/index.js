@@ -9,18 +9,16 @@ import net from "net";
 import http from "http";
 
 const os = require('os');
+const crypto = require('crypto');
 
 export function randomNumber() {
-    const random = (min, max) => {
-        return Math.floor(Math.random() * (max - min + 1) + min)
-    }
     if (arguments.length === 1) {
         let [length] = arguments
-        let nums = [...Array(length).keys()].map((i) => (i > 0 ? random(0, 9) : random(1, 9)))
+        let nums = [...Array(length).keys()].map((i) => (i > 0 ? crypto.randomInt(0, 10) : crypto.randomInt(1, 10)))
         return parseInt(nums.join(''))
     } else if (arguments.length >= 2) {
         let [min, max] = arguments
-        return random(min, max)
+        return crypto.randomInt(min, max + 1)
     } else {
         return Number.NaN
     }
@@ -29,15 +27,20 @@ export function randomNumber() {
 export function randomString(length = 1, chats = '0123456789qwertyuioplkjhgfdsazxcvbnm') {
     let str = ''
     for (let i = 0; i < length; i++) {
-        let num = randomNumber(0, chats.length - 1)
+        let num = crypto.randomInt(0, chats.length)
         str += chats[num]
     }
     return str
 }
 
 export function randomUUID(isFull = false) {
-    const chats = isFull ? undefined : '0123456789abcdef'
-    return randomString(32, chats)
+    // 使用加密安全随机源替代 Math.random()，防止 token/id 可预测
+    if (isFull) {
+        // token 值：256 bit 熵（hex 64 字符）
+        return crypto.randomBytes(32).toString('hex')
+    }
+    // id：128 bit 熵（hex 32 字符，匹配数据库 varchar(32)）
+    return crypto.randomBytes(16).toString('hex')
 }
 
 export function isNullOrUndefined(value) {

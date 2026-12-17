@@ -63,7 +63,10 @@ export default class OAuthUsersService {
             }),
             prisma.ng_email.updateMany({
                 where:{
-                    code:validateCode
+                    email:userModel.username,
+                    code:validateCode,
+                    status:status.enable,
+                    is_delete:isDelete.false,
                 },
                 data:{
                     status:status.disable,
@@ -78,38 +81,68 @@ export default class OAuthUsersService {
         emailQuery.expire_time = {
             gt: new Date().valueOf(),
         }
+        // 强制仅匹配未消费、未删除的验证码
+        emailQuery.status = status.enable
+        emailQuery.is_delete = isDelete.false
         const queryRes = await this.emailService.queryEmail(new PaginationModel({pageNumber:1,pageSize:1}),new OrderByModel({}),emailQuery)
         return queryRes[1].length>0?queryRes[1][0]:null
     }
 
     async changePwd(userModel,validateCode){
-        const res = await prisma.$transaction([
+        const now = new Date().valueOf()
+        // 忽略客户端传入的 id，仅按 username 定位用户，杜绝跨账号 IDOR
+        const user = await this.queryOAuthUsers({username: userModel.username})
+        if(!user){
+            return false
+        }
+        // 原子消费验证码：仅当 邮箱+验证码 仍有效时消费一次
+        const consumed = await prisma.ng_email.updateMany({
+            where:{
+                email: userModel.username,
+                code: validateCode,
+                status: status.enable,
+                is_delete: isDelete.false,
+                expire_time: { gt: now }
+            },
+            data:{
+                status: status.disable,
+                modified_time: now
+            }
+        })
+        if(consumed.count !== 1){
+            return false
+        }
+        // 更新密码并撤销该用户所有已签发 token
+        await prisma.$transaction([
             prisma.OAuthUsers.update({
-                where: {
-                    id: userModel.id
-                },
+                where: { id: user.id },
                 data: {
                     password: userModel.password,
-                    modified_time: new Date().valueOf(),
+                    modified_time: now
                 }
             }),
-            prisma.ng_email.updateMany({
-                where:{
-                    code:validateCode
-                },
-                data:{
-                    status:status.disable,
-                    modified_time:new Date().valueOf(),
-                }
-            })
+            prisma.OAuthTokens.deleteMany({ where: { user_id: user.id } })
         ])
-        return res
+        return true
     }
 
     async detail(userId){
+        // 字段白名单，绝不回传 password
         return await prisma.OAuthUsers.findUnique({
             where:{
                 id:userId
+            },
+            select:{
+                id:true,
+                username:true,
+                nickname:true,
+                creator:true,
+                editor:true,
+                sort:true,
+                status:true,
+                is_delete:true,
+                created_time:true,
+                modified_time:true,
             }
         })
     }
@@ -145,9 +178,26 @@ export default class OAuthUsersService {
         return [totalRes[0]._all,recordRes]
     }
 
-    editUser(userModel) {
+    async editUser(userModel) {
         userModel.modified_time = userModel.modified_time || new Date().valueOf()
-        return prisma.OAuthUsers.update({where: {id: userModel.id}, data: userModel});
+        // 字段白名单，避免前端任意覆盖审计/角色字段
+        const data = {
+            username: userModel.username,
+            nickname: userModel.nickname,
+            sort: userModel.sort,
+            status: userModel.status,
+            is_delete: userModel.is_delete,
+            modified_time: userModel.modified_time,
+        }
+        if(userModel.password){
+            data.password = userModel.password
+        }
+        const res = await prisma.OAuthUsers.update({where: {id: userModel.id}, data: data})
+        // 禁用或删除用户时撤销其所有已签发 token
+        if(userModel.status === status.disable || userModel.is_delete === isDelete.true){
+            await prisma.OAuthTokens.deleteMany({where: {user_id: userModel.id}})
+        }
+        return res
     }
 
     createUser(userModel) {
@@ -185,11 +235,13 @@ export default class OAuthUsersService {
         if(isPhysics){
             return prisma.$transaction([
                 prisma.UserRole.deleteMany({where:{user_id:{in:ids}}}),
+                prisma.OAuthTokens.deleteMany({where:{user_id:{in:ids}}}),
                 prisma.OAuthUsers.deleteMany({where:{id:{in:ids}}})
             ])
         }else{
             return prisma.$transaction([
                 prisma.UserRole.updateMany({data:{is_delete: isDelete.true,}, where:{user_id:{in:ids}}}),
+                prisma.OAuthTokens.deleteMany({where:{user_id:{in:ids}}}),
                 prisma.OAuthUsers.updateMany({data: {is_delete: isDelete.true,}, where: {id:{in:ids}}}),
             ])
         }

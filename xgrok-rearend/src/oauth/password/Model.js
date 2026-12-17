@@ -6,6 +6,7 @@ import config from "../../config.js";
 import {OAuthError} from "oauth2-server";
 import md5 from 'js-md5'
 import {status} from "../../utils/enum";
+const crypto = require('crypto');
 
 export default class Model {
     constructor(ctx) {
@@ -31,9 +32,10 @@ export default class Model {
             username:username
         })
         if(!res){
-            throw new OAuthError('该用户不存在！')
+            // 统一错误信息，避免用户名枚举
+            throw new OAuthError('用户名或密码错误！')
         }else if(res.password!==password){
-            throw new OAuthError('密码错误！')
+            throw new OAuthError('用户名或密码错误！')
         }else if(res.status===status.disable){
             throw new OAuthError('该用户已被禁用！')
         }
@@ -97,14 +99,26 @@ export default class Model {
         if(process.env.NODE_ENV==='development'){
             return true
         }
-        if(this.ctx.originalUrl==='/oauth/refreshToken'){
-            return md5([realToken,time,'isaacxu'].join(' '))===encryptToken
-        }
-        if(new Date().valueOf()-parseInt(time)>config.timestampDiff){
+        if(!encryptToken||!realToken){
             return false
-        }else {
-            return md5([realToken,time,'isaacxu'].join(' '))===encryptToken
         }
+        const timeNum = parseInt(time)
+        // 显式拒绝缺失/非数字时间戳，修复 NaN 绕过
+        if(!Number.isFinite(timeNum)){
+            return false
+        }
+        // 时间窗校验：绝对差，拒绝过期与未来时间戳（refreshToken 同样校验）
+        if(Math.abs(new Date().valueOf()-timeNum)>config.timestampDiff){
+            return false
+        }
+        const expected = md5([realToken,time,'isaacxu'].join(' '))
+        const a = Buffer.from(String(expected))
+        const b = Buffer.from(String(encryptToken))
+        if(a.length!==b.length){
+            return false
+        }
+        // 恒定时间比较，防止时序侧信道
+        return crypto.timingSafeEqual(a,b)
     }
 }
 
