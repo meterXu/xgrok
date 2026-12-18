@@ -240,7 +240,7 @@ export default class OrderService {
                 console.log(`alipay return order status is ${JSON.stringify(alipayOrderRes)}`)
                 if(orderModel.pay_status!==_aliPayStatusSys){
                     orderModel.pay_status = _aliPayStatusSys
-                    orderModel.payed_time = alipayOrderRes.sendPayDate.valueOf()?new Date(alipayOrderRes.sendPayDate).valueOf():null
+                    orderModel.payed_time = alipayOrderRes.sendPayDate?new Date(alipayOrderRes.sendPayDate).valueOf():null
                     const editRes = await this.editOrder(orderModel)
                     if(editRes){
                         let user = await this.oauthUsersService.detail(orderModel.creator)

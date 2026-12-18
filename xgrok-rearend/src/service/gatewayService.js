@@ -26,11 +26,14 @@ export default class GatewayService {
         if(alipayNotifyModel.isSignPass()){
             const order = await this.orderService.detailOrderByOrderId({trade_no:alipayNotifyModel.out_trade_no})
             const _aliPayPaymentToSys  = aliPayPaymentToSys(alipayNotifyModel.trade_status)
-            if(order&&alipayNotifyModel.app_id===config.alipay_appId&&order.pay_status!==_aliPayPaymentToSys){
-                order.payed_time = new Date(alipayNotifyModel.gmt_payment).valueOf()
+            if(!order || alipayNotifyModel.app_id!==config.alipay_appId){
+                return false
+            }
+            if(order.pay_status!==_aliPayPaymentToSys){
+                order.payed_time = alipayNotifyModel.gmt_payment?new Date(alipayNotifyModel.gmt_payment).valueOf():order.payed_time
                 order.pay_status = _aliPayPaymentToSys
                 order.is_notify = notifyStatus.yes
-                order.notify_time = new Date(alipayNotifyModel.gmt_create).valueOf()
+                order.notify_time = alipayNotifyModel.gmt_create?new Date(alipayNotifyModel.gmt_create).valueOf():Date.now()
                 let res = await this.orderService.editOrder(order)
                 let user = await this.oauthUsersService.detail(order.creator)
                 if(res&&user&&isSysPaySuccess(_aliPayPaymentToSys)&&isEmail(user.username)){

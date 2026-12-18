@@ -3,6 +3,7 @@ import ResultModel from "../model/sys/resultModel.js";
 import GatewayService from "../service/gatewayService.js";
 import AlipayNotifyModel from "../model/alipayNotifyModel.js";
 import EmailService from "../service/emailService";
+import {isSysPaySuccess} from "../utils/index.js";
 
 const tag = tags(['gateway'])
 export default class GatewayController {
@@ -30,7 +31,9 @@ export default class GatewayController {
         console.log('alipay notify post formData',ctx.request.body)
         const alipayNotifyModel = new AlipayNotifyModel(ctx.request.body)
         const result = await this.gatewayService.dealWithNotify(alipayNotifyModel)
-        if(result){
+        // 仅在订单真正付款成功（TRADE_SUCCESS/TRADE_FINISHED）时才通知前端，
+        // 避免扫码未支付（WAIT_BUYER_PAY）或交易关闭（TRADE_CLOSED）误推支付成功
+        if(result && isSysPaySuccess(result.pay_status)){
             // 向前端发送付款状态
             global.webSocket.sendToClient({
                 type:'order',
