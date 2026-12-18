@@ -5,8 +5,7 @@ import EmailService from "./emailService.js";
 import OAuthUsersService from "./oauthUsersService.js";
 import config from "../config.js";
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 export default class GatewayService {
     constructor() {
         if(!this.orderService){

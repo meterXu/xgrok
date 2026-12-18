@@ -6,6 +6,7 @@ import TunnelServiceService from '../service/tunnelServiceService.js'
 import ResultModel from "../model/sys/resultModel.js";
 import OrderByModel from "../model/sys/orderByModel.js";
 import UserService from "../service/userService.js";
+import {isAdmin} from "../config/rbac.js";
 
 export default class TunnelServiceController {
     constructor() {
@@ -24,6 +25,9 @@ export default class TunnelServiceController {
         const pagination = new PaginationModel(ctx.validatedQuery)
         const orderBy = new OrderByModel(ctx.validatedQuery)
         const tunnelServiceQuery = new TunnelServiceModel(ctx.validatedQuery)
+        // 非管理员只能看到自己的隧道
+        const creator = this._creatorOf(ctx)
+        if(creator) tunnelServiceQuery.creator = creator
         const queryRes = await this.tunnelServiceService.queryTunnelService(pagination,orderBy,tunnelServiceQuery)
         const res = new ResultModel({
             total: queryRes[0],
@@ -39,7 +43,7 @@ export default class TunnelServiceController {
     @query({...PaginationModel.swaggerDocument,...OrderByModel,...TunnelServiceModel.swaggerDocument})
     async detailTunnelService(ctx) {
         const tunnelServiceQuery = new TunnelServiceModel(ctx.validatedQuery)
-        const tunnelServiceDetail = await this.tunnelServiceService.detailTunnelService(tunnelServiceQuery)
+        const tunnelServiceDetail = await this.tunnelServiceService.detailTunnelService(tunnelServiceQuery, this._creatorOf(ctx))
         const res = tunnelServiceDetail?new ResultModel(tunnelServiceDetail,null,true):new ResultModel(null,'未找到该数据！',false)
         ctx.result(res)
     }
@@ -68,7 +72,7 @@ export default class TunnelServiceController {
     async editTunnelService(ctx) {
         const tunnelServiceModel = new TunnelServiceModel(ctx.validatedBody)
         tunnelServiceModel.editor = ctx.token.user.id
-        const res = await this.tunnelServiceService.editTunnelService(tunnelServiceModel)
+        const res = await this.tunnelServiceService.editTunnelService(tunnelServiceModel, this._creatorOf(ctx))
         ctx.result(res)
     }
 
@@ -81,7 +85,7 @@ export default class TunnelServiceController {
     })
     async delTunnelService(ctx) {
        let id = ctx.validatedQuery.id;
-       const res = await this.tunnelServiceService.delTunnelService(id)
+       const res = await this.tunnelServiceService.delTunnelService(id, this._creatorOf(ctx))
         ctx.result(res)
     }
 
@@ -93,7 +97,11 @@ export default class TunnelServiceController {
     })
     async delTunnelServiceBatch(ctx) {
         let ids = ctx.validatedQuery.ids.split(',');
-        const res = await this.tunnelServiceService.delTunnelServiceBatch(ids)
+        const res = await this.tunnelServiceService.delTunnelServiceBatch(ids, this._creatorOf(ctx))
         ctx.result(res)
+    }
+
+    _creatorOf(ctx) {
+        return isAdmin(ctx.token?.user) ? null : ctx.token.user.id
     }
 }

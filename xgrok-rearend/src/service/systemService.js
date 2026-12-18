@@ -5,8 +5,7 @@ import {performance} from "perf_hooks";
 import net from "net";
 import axios from "axios";
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 
 export default class SystemService {
     constructor() {

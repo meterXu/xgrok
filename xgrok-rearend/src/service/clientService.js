@@ -1,8 +1,7 @@
 import {randomUUID} from "../utils/index.js";
 import {isDelete, status} from "../utils/enum.js";
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 export default class ClientService {
     constructor() {
     }
@@ -49,8 +48,15 @@ export default class ClientService {
         })
     }
 
-    async detailClient(clientModel) {
-        return await prisma.ng_client.findUnique({where: {id: clientModel.id}})
+    async detailClient(clientModel, creator) {
+        // 无 id 时不能用 findFirst，否则会退化成取表内第一条
+        if(!clientModel?.id) return null
+        return await prisma.ng_client.findFirst({
+            where: {
+                id: clientModel.id,
+                ...(creator ? {creator} : {})
+            }
+        })
     }
 
     addClient(clientModel) {
@@ -72,12 +78,37 @@ export default class ClientService {
         })
     }
 
-    editClient(clientModel) {
+    async editClient(clientModel, creator) {
         clientModel.modified_time = clientModel.modified_time||new Date().valueOf()
-        return prisma.ng_client.update({where: {id: clientModel.id}, data: clientModel});
+        if(creator){
+            if(!await this.detailClient({id: clientModel.id}, creator)){
+                return null
+            }
+            // 归属由服务端决定，避免前端篡改 creator 转移记录
+            delete clientModel.creator
+        }
+        // Prisma 4 的 update where 只接受唯一条件，带归属的写用 updateMany
+        let res = await prisma.ng_client.updateMany({
+            where: {
+                id: clientModel.id,
+                ...(creator ? {creator} : {})
+            },
+            data: clientModel
+        });
+        return res.count===1?{id: clientModel.id}:null
     }
 
-    delClient(id) {
-        return prisma.ng_client.update({data: {is_delete: isDelete.true,}, where: {id: id}})
+    async delClient(id, creator) {
+        if(creator && !await this.detailClient({id}, creator)){
+            return null
+        }
+        let res = await prisma.ng_client.updateMany({
+            data: {is_delete: isDelete.true,},
+            where: {
+                id: id,
+                ...(creator ? {creator} : {})
+            }
+        })
+        return res.count===1?{id}:null
     }
 }

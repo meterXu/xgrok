@@ -16,8 +16,7 @@ import OAuthUsersService from "./oauthUsersService.js";
 import CouponService from './couponService'
 import CouponOrderModel from '../model/couponOrderModel'
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 export default class OrderService {
     constructor() {
         if(!this.productService){
@@ -77,8 +76,15 @@ export default class OrderService {
         return await prisma.$queryRaw(Prisma.sql`select * from ng_order ${where.length ? Prisma.sql`where ${Prisma.join(where, " AND ")}` : Prisma.empty}`)
     }
 
-    async detailOrder(orderModel) {
-        return await prisma.ng_order.findUnique({where: {id: orderModel.id}})
+    async detailOrder(orderModel, creator) {
+        // 无 id 时不能用 findFirst，否则会退化成取表内第一条
+        if(!orderModel?.id) return null
+        return await prisma.ng_order.findFirst({
+            where: {
+                id: orderModel.id,
+                ...(creator ? {creator} : {})
+            }
+        })
     }
 
     async detailOrderByOrderId(orderModel) {
@@ -224,8 +230,8 @@ export default class OrderService {
         });
     }
 
-    async checkOrder(orderId){
-        const orderModel = await this.detailOrder({id:orderId})
+    async checkOrder(orderId, creator){
+        const orderModel = await this.detailOrder({id:orderId}, creator)
         if(orderModel){
             if(orderModel.pay_status===payStatus.unPayment){
                 console.log(`go to alipay to check the status of your order`)
@@ -266,8 +272,9 @@ export default class OrderService {
         }
     }
 
-    async closeOrder(orderId){
-        const order = await this.detailOrder({id:orderId})
+    async closeOrder(orderId, creator){
+        const order = await this.detailOrder({id:orderId}, creator)
+        if(!order) return false
         if(order.pay_status===payStatus.unPayment){// 真的没有付款
             order.pay_status=payStatus.paymentClose
             // 关闭订单

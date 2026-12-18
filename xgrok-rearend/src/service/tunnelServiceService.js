@@ -3,8 +3,7 @@ import {checkServerOnline, randomUUID} from "../utils/index.js";
 import {isDelete, status,serviceType} from "../utils/enum.js";
 import {Prisma} from "@prisma/client";
 import OrderService from "./orderService";
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 
 export default class TunnelServiceService {
     constructor() {
@@ -26,10 +25,13 @@ export default class TunnelServiceService {
         ])
     }
 
-    async detailTunnelService(tunnelServiceQuery) {
-        let res = await prisma.TunnelService.findUnique({
+    async detailTunnelService(tunnelServiceQuery, creator) {
+        // 无 id 时不能用 findFirst，否则会退化成取表内第一条
+        if(!tunnelServiceQuery?.id) return null
+        let res = await prisma.TunnelService.findFirst({
             where: {
-               id: tunnelServiceQuery.id
+               id: tunnelServiceQuery.id,
+               ...(creator ? {creator} : {})
             }
         })
         return res
@@ -63,30 +65,41 @@ export default class TunnelServiceService {
         return res
     }
 
-    async editTunnelService(tunnelServiceModel) {
+    async editTunnelService(tunnelServiceModel, creator) {
         tunnelServiceModel.modified_time = tunnelServiceModel.modified_time||new Date().valueOf()
-        let res = await prisma.TunnelService.update({
+        if(creator && !await this.detailTunnelService({id: tunnelServiceModel.id}, creator)){
+            return new ResultModel(null,'无权操作该数据！',false,403)
+        }
+        // 归属由服务端决定，避免前端通过 creator 转移记录
+        if(creator) delete tunnelServiceModel.creator
+        // Prisma 4 的 update where 只接受唯一条件，带归属的写用 updateMany
+        let res = await prisma.TunnelService.updateMany({
             where: {
-                id: tunnelServiceModel.id
+                id: tunnelServiceModel.id,
+                ...(creator ? {creator} : {})
             },
             data: tunnelServiceModel
             });
-        return new ResultModel(res.id,null,true)
+        return new ResultModel(tunnelServiceModel.id,null,res.count===1)
     }
 
-    async delTunnelService(id) {
-        const res = await prisma.TunnelService.update({
+    async delTunnelService(id, creator) {
+        if(creator && !await this.detailTunnelService({id}, creator)){
+            return new ResultModel(null,'无权操作该数据！',false,403)
+        }
+        const res = await prisma.TunnelService.updateMany({
               data:{
                   is_delete: isDelete.true,
               },
               where: {
-                  id: id
+                  id: id,
+                  ...(creator ? {creator} : {})
               }
         })
-        return new ResultModel(id,null,true)
+        return new ResultModel(id,null,res.count===1)
     }
 
-    async delTunnelServiceBatch(ids) {
+    async delTunnelServiceBatch(ids, creator) {
         const res = await prisma.TunnelService.updateMany({
             data:{
                 is_delete: isDelete.true,
@@ -94,9 +107,14 @@ export default class TunnelServiceService {
             where: {
                 id: {
                     in:ids
-                }
+                },
+                ...(creator ? {creator} : {})
             }
         })
+        // 非管理员一条都没删到，说明这些记录不属于他
+        if(creator && res.count===0){
+            return new ResultModel(null,'无权操作该数据！',false,403)
+        }
         return new ResultModel(res.count,null,true)
     }
 

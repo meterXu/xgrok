@@ -2,8 +2,7 @@ import ResultModel from "../model/sys/resultModel.js";
 import {checkUrl, randomUUID} from "../utils/index.js";
 import {isDelete, status, tunnelType} from "../utils/enum.js";
 import {Prisma} from "@prisma/client";
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 
 export default class TunnelWebService {
     constructor() {
@@ -23,10 +22,13 @@ export default class TunnelWebService {
         ])
     }
 
-    async detailTunnelWeb(tunnelWebQuery) {
-        return await prisma.TunnelWeb.findUnique({
+    async detailTunnelWeb(tunnelWebQuery, creator) {
+        // 无 id 时不能用 findFirst，否则会退化成取表内第一条
+        if(!tunnelWebQuery?.id) return null
+        return await prisma.TunnelWeb.findFirst({
             where: {
-               id: tunnelWebQuery.id
+               id: tunnelWebQuery.id,
+               ...(creator ? {creator} : {})
             }
         })
     }
@@ -57,30 +59,42 @@ export default class TunnelWebService {
         return new ResultModel(res.id,null,true)
     }
 
-    async editTunnelWeb(tunnelWebModel) {
+    async editTunnelWeb(tunnelWebModel, creator) {
         tunnelWebModel.modified_time = tunnelWebModel.modified_time||Date.now().valueOf()
-        let res = await prisma.TunnelWeb.update({
+        // 先确认归属，避免非管理员改他人记录
+        if(creator && !await this.detailTunnelWeb({id: tunnelWebModel.id}, creator)){
+            return new ResultModel(null,'无权操作该数据！',false,403)
+        }
+        // 归属由服务端决定，避免前端通过 creator 转移记录
+        if(creator) delete tunnelWebModel.creator
+        // Prisma 4 的 update where 只接受唯一条件，带归属的写用 updateMany
+        let res = await prisma.TunnelWeb.updateMany({
             where: {
-                id: tunnelWebModel.id
+                id: tunnelWebModel.id,
+                ...(creator ? {creator} : {})
             },
             data: tunnelWebModel
             });
-        return new ResultModel(res.id,null,true)
+        return new ResultModel(tunnelWebModel.id,null,res.count===1)
     }
 
-    async delTunnelWeb(id) {
-        const res = await prisma.TunnelWeb.update({
+    async delTunnelWeb(id, creator) {
+        if(creator && !await this.detailTunnelWeb({id}, creator)){
+            return new ResultModel(null,'无权操作该数据！',false,403)
+        }
+        const res = await prisma.TunnelWeb.updateMany({
               data:{
                   is_delete: isDelete.true,
               },
               where: {
-                  id: id
+                  id: id,
+                  ...(creator ? {creator} : {})
               }
         })
-        return new ResultModel(id,null,true)
+        return new ResultModel(id,null,res.count===1)
     }
 
-    async delTunnelWebBatch(ids) {
+    async delTunnelWebBatch(ids, creator) {
         const res = await prisma.TunnelWeb.updateMany({
             data:{
                 is_delete: isDelete.true,
@@ -88,9 +102,14 @@ export default class TunnelWebService {
             where: {
                 id: {
                     in:ids
-                }
+                },
+                ...(creator ? {creator} : {})
             }
         })
+        // 非管理员一条都没删到，说明这些记录不属于他
+        if(creator && res.count===0){
+            return new ResultModel(null,'无权操作该数据！',false,403)
+        }
         return new ResultModel(res.count,null,true)
     }
 

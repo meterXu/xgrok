@@ -8,6 +8,7 @@ import OrderService from '../service/orderService.js'
 import ResultModel from "../model/sys/resultModel.js";
 import ProductService from "../service/productService.js";
 import {payStatus} from "../utils/enum";
+import {isAdmin} from "../config/rbac.js";
 
 export default class OrderController {
     constructor() {
@@ -32,21 +33,21 @@ export default class OrderController {
     @request('get', '/order/detail') @summary('查询详情') @tag @query(OrderModel.swaggerDocument)
     async detailOrder(ctx) {
         const orderModel = new OrderModel(ctx.validatedQuery)
-        const res = await this.orderService.detailOrder(orderModel)
+        const res = await this.orderService.detailOrder(orderModel, this._creatorOf(ctx))
         ctx.result(new ResultModel(res,null,!!res))
     }
 
     @request('get', '/order/check') @summary('检查订单支付状态') @tag @query(OrderModel.swaggerDocument)
     async checkOrder(ctx) {
         const orderModel = new OrderModel(ctx.validatedQuery)
-        const res = await this.orderService.checkOrder(orderModel.id)
+        const res = await this.orderService.checkOrder(orderModel.id, this._creatorOf(ctx))
         ctx.result(new ResultModel(res,null,true))
     }
 
     @request('put', '/order/close') @summary('关闭订单') @tag @body(OrderModel.swaggerDocument)
     async closeOrder(ctx) {
         const orderModel = new OrderModel(ctx.validatedBody)
-        const res = await this.orderService.closeOrder(orderModel.id)
+        const res = await this.orderService.closeOrder(orderModel.id, this._creatorOf(ctx))
         ctx.result(new ResultModel(res,null,true))
     }
 
@@ -94,6 +95,10 @@ export default class OrderController {
         const refundRes = await this.orderService.refund(out_trade_no,refund_amount,refund_reason,out_request_no)
         const res = new ResultModel(null, null, refundRes)
         ctx.result(res)
+    }
+
+    _creatorOf(ctx) {
+        return isAdmin(ctx.token?.user) ? null : ctx.token.user.id
     }
 
 }

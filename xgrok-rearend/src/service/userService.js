@@ -6,8 +6,7 @@ import ResultModel from "../model/sys/resultModel.js";
 import OrderService from "./orderService.js";
 import {randomString} from "../utils";
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 export default class UserService {
     constructor() {
         if (!this.tunnelWebService)

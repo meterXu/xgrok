@@ -6,6 +6,7 @@ import TunnelWebService from '../service/tunnelWebService.js'
 import ResultModel from "../model/sys/resultModel.js";
 import OrderByModel from "../model/sys/orderByModel.js";
 import UserService from "../service/userService.js";
+import {isAdmin} from "../config/rbac.js";
 
 export default class TunnelWebController {
     constructor() {
@@ -24,6 +25,9 @@ export default class TunnelWebController {
         const pagination = new PaginationModel(ctx.validatedQuery)
         const orderBy = new OrderByModel(ctx.validatedQuery)
         const tunnelWebQuery = new TunnelWebModel(ctx.validatedQuery)
+        // 非管理员只能看到自己的隧道
+        const creator = this._creatorOf(ctx)
+        if(creator) tunnelWebQuery.creator = creator
         const queryRes = await this.tunnelWebService.queryTunnelWeb(pagination,orderBy,tunnelWebQuery)
         const res = new ResultModel({
             total: queryRes[0],
@@ -39,7 +43,7 @@ export default class TunnelWebController {
     @query({...PaginationModel.swaggerDocument,...OrderByModel,...TunnelWebModel.swaggerDocument})
     async detailTunnelWeb(ctx) {
         const tunnelWebQuery = new TunnelWebModel(ctx.validatedQuery)
-        const tunnelDetail = await this.tunnelWebService.detailTunnelWeb(tunnelWebQuery)
+        const tunnelDetail = await this.tunnelWebService.detailTunnelWeb(tunnelWebQuery, this._creatorOf(ctx))
         const res=tunnelDetail?new ResultModel(tunnelDetail,null,true):new ResultModel(null,'未找到该数据！',false)
         ctx.result(res)
     }
@@ -67,7 +71,7 @@ export default class TunnelWebController {
     async editTunnelWeb(ctx) {
         const tunnelWebModel = new TunnelWebModel(ctx.validatedBody)
         tunnelWebModel.editor = ctx.token.user.id
-        const res = await this.tunnelWebService.editTunnelWeb(tunnelWebModel)
+        const res = await this.tunnelWebService.editTunnelWeb(tunnelWebModel, this._creatorOf(ctx))
         ctx.result(res)
     }
 
@@ -80,7 +84,7 @@ export default class TunnelWebController {
     })
     async delTunnelWeb(ctx) {
         let id = ctx.validatedQuery.id;
-        const res = await this.tunnelWebService.delTunnelWeb(id)
+        const res = await this.tunnelWebService.delTunnelWeb(id, this._creatorOf(ctx))
         ctx.result(res)
     }
 
@@ -92,8 +96,11 @@ export default class TunnelWebController {
     })
     async delTunnelWebBatch(ctx) {
         let ids = ctx.validatedQuery.ids.split(',');
-        const res = await this.tunnelWebService.delTunnelWebBatch(ids)
+        const res = await this.tunnelWebService.delTunnelWebBatch(ids, this._creatorOf(ctx))
         ctx.result(res)
     }
 
+    _creatorOf(ctx) {
+        return isAdmin(ctx.token?.user) ? null : ctx.token.user.id
+    }
 }

@@ -1,6 +1,7 @@
 import OrderSchedule from "./orderSchedule.js";
 import {getAlipaySdk, initLog} from "../utils/index.js";
 import OrderService from "../service/orderService";
+import OAuthTokensService from "../service/oauthTokensService.js";
 
 const {parentPort} = require("worker_threads");
 global.alipaySdk = getAlipaySdk()
@@ -44,10 +45,27 @@ async function checkPlanExpired(){
     await _task()
 }
 
+// 每小时清理过期 token 与历史验证码，避免表无限膨胀
+async function clearExpiredData(){
+    async function _task(){
+        try {
+            const oauthTokensService = new OAuthTokensService()
+            const res = await oauthTokensService.clearExpired()
+            res.token || res.email ? console.log(`cleared [${res.token}] expired tokens and [${res.email}] history emails`) : null
+        } catch (err) {
+            console.error('clear expired data failed', err)
+        }
+        setTimeout(async () => {
+            await _task()
+        }, 60*60*1000)
+    }
+    await _task()
+}
+
 async function start(){
     initLog()
     console.log('worker thead started')
     const orderSchedule = new OrderSchedule()
     await orderSchedule.create()
-    await checkPlanExpired()
+    await Promise.all([checkPlanExpired(), clearExpiredData()])
 }

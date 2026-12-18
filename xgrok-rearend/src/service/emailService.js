@@ -3,8 +3,7 @@ import {isDelete} from "../utils/enum.js";
 const nodemailer = require('nodemailer');
 const { Resend }= require('resend');
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 import config from '../config.js'
 export default class EmailService {
     constructor() {

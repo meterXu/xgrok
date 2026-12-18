@@ -6,6 +6,7 @@ import ClientModel from "../model/clientModel.js";
 const tag = tags(['Client'])
 import ClientService from '../service/clientService.js'
 import ResultModel from "../model/sys/resultModel.js";
+import {isAdmin} from "../config/rbac.js";
 
 export default class ClientController {
     constructor() {
@@ -59,8 +60,8 @@ export default class ClientController {
     @request('get', '/client/detail') @summary('查询详情') @tag @query(ClientModel.swaggerDocument)
     async detailClient(ctx) {
         const clientModel = new ClientModel(ctx.validatedQuery)
-        const res = await this.clientService.detailClient(clientModel)
-        ctx.result(res)
+        const res = await this.clientService.detailClient(clientModel, this._creatorOf(ctx))
+        ctx.result(new ResultModel(res,null,!!res))
     }
 
     @request('post', '/client') @summary('新增') @tag @body(ClientModel.swaggerDocument)
@@ -76,8 +77,8 @@ export default class ClientController {
     async editClient(ctx) {
         const clientModel = new ClientModel(ctx.validatedBody)
         clientModel.editor = ctx.token.user.id
-        const editRes = await this.clientService.editClient(clientModel)
-        const res = new ResultModel(editRes.id, null, true)
+        const editRes = await this.clientService.editClient(clientModel, this._creatorOf(ctx))
+        const res = editRes?new ResultModel(editRes.id, null, true):new ResultModel(null, '无权操作该数据！', false, 403)
         ctx.result(res)
     }
 
@@ -90,8 +91,12 @@ export default class ClientController {
     })
     async delClient(ctx) {
         let id = ctx.validatedQuery.id;
-        const delRes = await this.clientService.delClient(id)
-        const res = new ResultModel(id, null, true)
+        const delRes = await this.clientService.delClient(id, this._creatorOf(ctx))
+        const res = delRes?new ResultModel(id, null, true):new ResultModel(null, '无权操作该数据！', false, 403)
         ctx.result(res)
+    }
+
+    _creatorOf(ctx) {
+        return isAdmin(ctx.token?.user) ? null : ctx.token.user.id
     }
 }
