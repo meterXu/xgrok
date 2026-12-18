@@ -1,6 +1,6 @@
 # xgrok-rearend OAuth 2.0 安全性评估与优化方案
 
-> **评估日期**：2026-12-17  
+> **评估日期**：2026-12-17（**进度更新**：2026-12-18，P0/P1 代码加固已全部落地并上线生产环境）  
 > **评估范围**：`xgrok-rearend` 认证与授权体系（`oauth2-server`、鉴权中间件、OAuth 接口、Token/User/Client/Email 服务及 WebSocket 鉴权），并交叉核对 `xgrok-client` 与 `xgrok-manage` 消费端契约  
 > **核心约束**：**不改变现有整体架构（Koa + Prisma + `oauth2-server` + MySQL 单服务形态），不破坏现有前后端 HTTP/WebSocket 契约，不做破坏性数据库 Schema 变更**
 
@@ -8,26 +8,24 @@
 
 ## 一、评估结论摘要
 
-**总体安全评级：高危（存在多条 P0 级认证绕过与权限失控链路，需立即止血）**
+**当前安全评级：中低危（受控）** —— 原高危评估中的 **P0-1 ~ P0-4、P1-1 ~ P1-5 全部代码侧修复与部分 P2 工程加固已于 2026-12-18 上线生产环境**；剩余待优化项集中在**存量沉睡账号密码离线迁移、运维侧网关/安全组配套、P2 工程项（CORS 统一、OAuth2 实例化优化、Token 哈希落库）及中长期契约演进**，详见 [第八章：线上落地进度与剩余待优化项](#八线上落地进度与剩余待优化项)。
 
-当前 `xgrok-rearend` 在 `oauth2-server` 之上叠加了自研 MD5 请求签名、动态 SQL 条件查询及邮箱验证码体系，整体存在**认证可绕过、任意账号可接管、管理端权限完全失守、凭据弱存储与明文日志泄漏**四大结构性问题。
-
-**好消息是**：上述绝大多数 P0/P1 级高危漏洞的根因位于后端校验逻辑与权限守卫缺失，**完全可以在不改动现有架构、不改动 `xgrok-client` / `xgrok-manage` 前端代码、不新增外部中间件（如 Redis）、不修改 MySQL 表结构的前提下完成彻底止血与纵深加固**；仅少量源自 OAuth 2.0 Password 模式及公开客户端契约本身的安全天花板，需要以缓解手段兜底并在后续大版本演进中处理。
+> **历史基线说明（2026-12-17 初始评估结论）**：初始版本存在认证可绕过、任意账号可接管、管理端权限完全失守、凭据弱存储与明文日志泄漏四大结构性问题；现已按“零架构改动、零前端契约破坏、零 DDL 变更”原则完成 P0/P1 主体止血与纵深加固。
 
 ### 风险总览矩阵
 
-| 编号 | 级别 | 问题类别 | 核心代码位置 | 不改契约可否彻底修复 |
+| 编号 | 级别 | 问题类别 | 核心代码位置 | 当前状态（2026-12-18） |
 | --- | --- | --- | --- | --- |
-| **P0-1** | **致命** | 缺头/`NaN` 绕过 `validateToken` + `queryOAuthToken` 空 `WHERE` 退化，可无凭证冒充库中首个有效会话（影响 `/api/*` 与 `/oauth/refreshToken`） | `src/oauth/password/Model.js:72-108`<br>`src/service/oauthTokensService.js:11-41`<br>`src/oauth/controller/oAuthController.js:57-62` | **可彻底修复** |
-| **P0-2** | **致命** | `authIgnores` 采用非锚定子串正则 `new RegExp(c).test(path)`，路径含白名单子串即跳过鉴权 | `src/middleware/routerResponse.js:50`<br>`src/config.js:14-34` | **可彻底修复** |
-| **P0-3** | **致命** | `/oauth/changePwd` 未校验 `id` 与已验证邮箱归属 + 验证码不检 `status`、不判空、可重复使用，叠加 `/oauth/checkUserIsExist` 泄露 `user.id` 导致任意账号接管 | `src/oauth/controller/oAuthController.js:152-187`<br>`src/service/oauthUsersService.js:77-107`<br>`src/model/emailModel.js:4-16` | **可彻底修复** |
-| **P0-4** | **致命** | Scope/RBAC 授权边界完全缺失：普通用户可用 `client_id=manage` 登录管理端并调用全部管理员接口（含用户管理、订单退款、`/api/email/query` 读全站验证码），且用户侧资源存在水平越权（IDOR） | `src/oauth/password/Model.js:91-95`<br>`src/service/oauthService.js:23-38`<br>`src/controller/userController.js` / `orderController.js` / `emailController.js` 等 | **可彻底修复** |
-| **P1-1** | **高危** | 密码无盐 MD5 直接落库与等值比对（Pass-the-Hash + 彩虹表）；登录签名 `timestamp` 存在 `NaN` 绕过且时间窗配置存在千倍歧义 | `src/oauth/password/Model.js:29-43`<br>`src/service/oauthService.js:59-72`<br>`src/config.js:47` | **存储可彻底修复**；传输/公开密钥为契约上限 |
-| **P1-2** | **高危** | Token/验证码依赖 `Math.random()` 可预测；`refreshToken` 有效期 100 年（36500 天）；刷新非原子且不校验与 `accessToken` 绑定；改密/禁号不吊销旧 Token；过期 Token 永不清理 | `src/utils/index.js:13-41`<br>`src/config.js:37-38`<br>`src/service/oauthService.js:40-58`<br>`src/works/mainThread.js` | **可彻底修复** |
-| **P1-3** | **高危** | WebSocket 握手鉴权未校验 Token 过期时间与用户/客户端启用状态，且缺少空值守卫 | `src/middleware/webSocket.js:24-34, 108`<br>`src/service/oauthTokensService.js:140-146` | **可彻底修复**（Query 传 Token 仅能日志脱敏） |
-| **P1-4** | **高危** | 中间件全量明文打印 `headers`、`body`、`query` 与 `ctx.body`，实时泄露 Token、密码、验证码与密钥 | `src/middleware/routerResponse.js:24-26, 36-38, 45-49` | **可彻底修复** |
-| **P1-5** | **高危** | OAuth 全部公开接口（登录、发码、验码、注册、改密、查重）无频率限制与失败锁定 | `src/oauth/controller/oAuthController.js` | **可大幅缓解**（单机内存限流） |
-| **P2-1** | **中危** | `NODE_ENV` 默认回退 `'development'` 触发鉴权静默降级；CORS 头冲突过宽；异常直接透出数据库内部错误；`ResultModel` 参数错位；`oauth2-server` 依赖停更与每请求重复实例化；仓库残留未使用 RSA 私钥 | `src/config.js:9`<br>`src/middleware/routerResponse.js:9-13, 41-44, 61-65`<br>`src/oauth/controller/oAuthController.js:119, 172`<br>`src/common/RSA.js` | **可修复**（库停更列为长期演进项） |
+| **P0-1** | **致命** | 缺头/`NaN` 绕过 `validateToken` + `queryOAuthToken` 空 `WHERE` 退化，可无凭证冒充库中首个有效会话（影响 `/api/*` 与 `/oauth/refreshToken`） | `src/oauth/password/Model.js`<br>`src/service/oauthTokensService.js`<br>`src/oauth/controller/oAuthController.js` | **已上线**（含 `client_secret` 空串严校验与 `refreshToken` 严格头解析） |
+| **P0-2** | **致命** | `authIgnores` 采用非锚定子串正则 `new RegExp(c).test(path)`，路径含白名单子串即跳过鉴权 | `src/middleware/routerResponse.js`<br>`src/config.js` | **已上线**（精确 `Set` + 严格 `/^\/web(\/|$)/` + `normalizePath` 小写/防 `..`） |
+| **P0-3** | **致命** | `/oauth/changePwd` 未校验 `id` 与已验证邮箱归属 + 验证码不检 `status`、不判空、可重复使用，叠加 `/oauth/checkUserIsExist` 泄露 `user.id` 导致任意账号接管 | `src/oauth/controller/oAuthController.js`<br>`src/service/oauthUsersService.js`<br>`src/model/emailModel.js` | **已上线**（事务原子消费验证码、`username` 定位改密、吊销旧会话、占位符 `'exist'`） |
+| **P0-4** | **致命** | Scope/RBAC 授权边界完全缺失：普通用户可用 `client_id=manage` 登录管理端并调用全部管理员接口，且用户侧资源存在水平越权（IDOR） | `src/oauth/password/Model.js`<br>`src/config/rbac.js`<br>`src/controller/*.js` | **已上线**（`manage` 强绑管理员、37 条管理路由 RBAC 含 `HEAD` 归一、四类资源 IDOR 隔离及缺 `id` 守卫） |
+| **P1-1** | **高危** | 密码无盐 MD5 直接落库与等值比对；登录签名 `timestamp` 存在 `NaN` 绕过且时间窗配置存在千倍歧义 | `src/utils/security.js`<br>`src/oauth/password/Model.js`<br>`src/service/oauthService.js`<br>`scripts/migratePasswords.js` | **代码已上线，待执行离线迁移**（`$s1$` `scrypt` + 懒迁移 + `[1m,15m]` 钳位已生效；存量沉睡账号待跑 `migratePasswords.js`） |
+| **P1-2** | **高危** | Token/验证码依赖 `Math.random()`；`refreshToken` 100 年有效期；刷新非原子；改密/禁号不吊销旧 Token；过期 Token 永不清理 | `src/utils/security.js`<br>`src/config.js`<br>`src/service/oauthService.js`<br>`src/works/childThread.js` | **核心已上线**（CSPRNG、`refreshToken` 30 天、`manage` `accessToken` 24h、原子轮换、改密/管理重置密码/禁删联动吊销、定时清理；Token `sha256` 落库列为待优化项） |
+| **P1-3** | **高危** | WebSocket 握手鉴权未校验 Token 过期时间与用户/客户端启用状态，且缺少空值守卫 | `src/middleware/webSocket.js`<br>`src/service/oauthTokensService.js` | **代码已上线，待运维日志脱敏**（握手校验与主动断连已生效；Nginx/DCDN `?token=` 日志脱敏待运维收口） |
+| **P1-4** | **高危** | 中间件全量明文打印 `headers`、`body`、`query` 与 `ctx.body`，实时泄露 Token、密码、验证码与密钥 | `src/middleware/routerResponse.js`<br>`src/utils/security.js` | **已上线**（全链路 `sanitizeForLog` 脱敏 + 异常响应收敛为通用 500） |
+| **P1-5** | **高危** | OAuth 全部公开接口无频率限制与失败锁定 | `src/middleware/rateLimit.js`<br>`src/oauth/controller/oAuthController.js`<br>`src/index.js` | **代码已上线，待源站安全组收口**（2 层可信代理取真实 IP、容量受限滑动窗口、大小写归一化、注册限流前置已生效；源站仅放行 DCDN 回源 IP 待运维确认） |
+| **P2-1** | **中危** | `NODE_ENV` 降级、CORS 头冲突过宽、异常泄露、`ResultModel` 参数错位、Prisma/OAuth2 重复实例化、停更依赖、残留 RSA 私钥 | `src/config.js`<br>`src/middleware/routerResponse.js`<br>`src/index.js` | **部分已上线，部分待优化**（`NODE_ENV` fail-closed、异常收敛、`ResultModel`、Prisma 单例、清理 `RSA.js` 等已完成；**CORS 统一、OAuth2 实例化优化、库演进待优化**） |
 
 ---
 
@@ -432,3 +430,37 @@ xgrok-rearend/src/
 4. **仓库外调用方**：无外部脚本依赖 `/api/email/*` 或 `checkUserIsExist` 真实 `user.id` → `/api/email/*` 安全收归管理员独占（或直接下线），`checkUserIsExist` 安全改为返回占位字符串 `'exist'`。
 5. **扩容形态**：无多实例水平扩容计划 → 单进程内存滑动窗口限流完全满足需求，无需引入 Redis。
 6. **`alipayApp/private-key.pem`**：非线上真实密钥 → 无需轮换清理。
+
+---
+
+## 八、线上落地进度与剩余待优化项
+
+> **更新时间**：2026-12-18  
+> **已上线范围**：P0-1 ~ P0-4 全量止血、P1-1 ~ P1-5 代码侧纵深加固、部分 P2 工程清理（`NODE_ENV` 生产 fail-closed 与本地 `.env.development` 兼容、`timestampDiff` `[1m, 15m]` 钳位、异常响应收敛、`ResultModel` 参数修复、`src/utils/prisma.js` 全局单例化、清理未引用 `RSA.js`/`sign.js`/`userParams.js`），并附带修复支付宝 `WAIT_BUYER_PAY` 扫码未付款误推 WS 支付成功缺陷。
+
+### 8.1 近期收口项（无需改代码，建议尽快在生产/运维侧执行）
+
+| 序号 | 关联编号 | 待办项 | 具体动作与收益 |
+| --- | --- | --- | --- |
+| **1** | **P1-1** | **执行存量沉睡账号密码离线迁移** | 当前线上仅“重新登录/改密/新注册”用户会转为 `$s1$` 加盐 `scrypt`，长期未登录的沉睡账号仍以无盐 MD5 存库。**操作**：先备份生产 `oauth_users` 表，在双栈代码稳定运行后依次执行 `NODE_ENV=production node scripts/migratePasswords.js --dry-run` 与 `--execute`，彻底消除数据库只读泄露下的 Pass-the-Hash 风险。 |
+| **2** | **P1-5** | **源站安全组/Nginx 封堵绕过 DCDN 直连** | 当前 Koa 已按 2 层代理（`DCDN → Nginx → Koa`）配置 `app.maxIpsCount = 2`。若公网仍可直接访问源站 IP，攻击者可自行伪造 2 跳 `X-Forwarded-For` 绕过限流。**操作**：源站安全组/防火墙仅放行阿里云 DCDN 回源 IP 段（或在 Nginx 校验 DCDN 回源鉴权头）。 |
+| **3** | **P1-3** | **Nginx / DCDN 访问日志对 WS Query Token 脱敏** | 服务端应用日志已完成全链路脱敏，但 `/websockets?token=<accessToken>` 仍可能落入 Nginx / DCDN 访问日志。**操作**：在 Nginx 日志格式中对 `token=` 参数做正则掩码，并检查 DCDN 日志投递脱敏配置。 |
+
+### 8.2 阶段三：P2 工程与安全纵深待优化项（不改前后端契约，择期排期）
+
+| 序号 | 优先级 | 待优化项 | 涉及位置 | 说明与建议方案 |
+| --- | --- | --- | --- | --- |
+| **1** | **P2-高** | **Token `sha256` 哈希落库** | `src/service/oauthTokensService.js`<br>`src/oauth/password/Model.js`<br>`src/service/oauthService.js` | 目前 `oauth_tokens` 仍存明文 `access_token`/`refresh_token`，若出现数据库只读泄露仍可劫持在途会话。建议采用“**写入只存 `sha256(token)`（64 位 hex `<= VARCHAR(300)`）+ 过渡期先查 hash 未命中回退查明文 + 30 天周期后移除明文回退**”零感知迁移。 |
+| **2** | **P2-中** | **统一与收紧 CORS 响应头** | `src/middleware/routerResponse.js:80-83`<br>`src/index.js:31` | `routerResponse.js` 仍手工硬编码了 `Access-Control-Allow-Origin: *` 与 `Access-Control-Allow-Credentials: true`（违反 Fetch/CORS 规范，且与 `index.js` 的 `koa2-cors` 重复、漏配自定义头 `Authorization`/`X-Access-Token`/`X-Access-Time`）。建议移除 `routerResponse.js:80-83`，统一由 `koa2-cors` 按环境变量 `CORS_ORIGINS` 白名单管理（兼容 Electron `file://` 与 `null` origin）。 |
+| **3** | **P2-低** | **消除每请求重复实例化 `OAuth2` 与 OAuth Service** | `src/middleware/routerResponse.js:46-52`<br>`src/oauth/password/Model.js:18-28` | Prisma 已全局单例化，但每个 HTTP 请求仍会 `new OAuth2` 并新建 3 个 Service 实例。建议将 `OAuthUsersService`/`OAuthClientsService`/`OAuthTokensService` 提升为模块级单例复用，降低认证热路径 GC 与对象分配开销。 |
+| **4** | **P2-低** | **补充契约与接口边界打磨** | `src/model/query/oauthModel.js`<br>`src/controller/orderController.js`<br>`src/controller/couponController.js` | ① `OauthModel.swaggerDocument` 补齐 `timestamp` 字段文档声明；② `order/detail|check|close` 越权访问已做 `creator` 数据隔离（现返 HTTP 200 空/false），后续如统一接口规范且完成客户端回归可收口为 403；③ `GET /api/coupon/query` 当前允许任意登录用户分页拉取优惠券列表，如优惠券码属私密/定向发放，建议改为仅允许按精确 `code` 核验或收归管理端独占。 |
+
+### 8.3 中长期架构演进项（允许升级前后端契约的大版本规划）
+
+| 序号 | 演进方向 | 当前边界 / 触发时机 |
+| --- | --- | --- |
+| **1** | **移除归档停更的 `oauth2-server@^3.1.1`** | 实际仅用到随机 Token 签发、查库与过期校验；可在允许重构认证层时替换为轻量自实现 Bearer 中间件或 `@node-oauth/oauth2-server`，并评估升级 OAuth 2.1（Authorization Code + PKCE）。 |
+| **2** | **移除硬编码 `client_secret` 与自研 MD5 双头伪签名** | 开源前端硬编码密钥本质为 Public Client；大版本升级客户端后改为标准 HTTPS + `Authorization: Bearer <token>`，降低复杂度与维护成本。 |
+| **3** | **前端直传密码（TLS）与 Web 端 `HttpOnly` Cookie** | 新版前端去掉前端 MD5 预处理，后端直算 `scrypt`/Argon2；Web 端 `refreshToken` 迁至 `HttpOnly + Secure + SameSite` Cookie，降低 XSS 窃取面。 |
+| **4** | **WebSocket 握手去除 Query Token** | 改为建连后首帧认证或申请 30s 一次性短效 WS Ticket，从源头消除 URL 凭据暴露。 |
+| **5** | **抗账号枚举交互与分布式限流扩展** | 产品交互允许时将 `checkUserIsExist` 实时提示改为提交时统一反馈或叠加人机验证；未来若扩容多实例，基于 `src/middleware/rateLimit.js` 预留 Store 接口无缝切换 Redis。 |
