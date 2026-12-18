@@ -12,6 +12,7 @@ import OAuthTokensService from "../../service/oauthTokensService.js";
 import OAuthClientsService from '../../service/oauthClientsService.js'
 import {isDelete, roleType, status} from "../../utils/enum.js";
 import Model from "../password/Model.js";
+import config from "../../config.js";
 import {isEmail} from "../../utils/index.js";
 import {randomNumericCode, parseBearerToken} from "../../utils/security.js";
 import {registerClientIds} from "../../config/rbac.js";
@@ -33,6 +34,11 @@ const LIMIT = {
 }
 
 const LOGIN_FAIL_MESSAGE = '用户名或密码错误！'
+
+// MySQL 默认排序规则大小写不敏感，限流/锁定键必须统一去空白并小写化防止大小写绕过
+function normalizeIdentity(value) {
+    return typeof value === 'string' ? value.trim().toLowerCase() : ''
+}
 
 export default class OAuthController{
     constructor() {
@@ -59,7 +65,7 @@ export default class OAuthController{
         }
         // 无 body（未带 content-type）时 koa-body 不会赋值，这里必须兜底成空对象
         let _body = ctx.request.body || {}
-        let _failKey = `loginFail:${clientIp(ctx)}:${_body.username||''}`
+        let _failKey = `loginFail:${clientIp(ctx)}:${normalizeIdentity(_body.username)}`
         if(count(_failKey) >= LIMIT.loginFail.limit){
             throw new BizError(LOGIN_FAIL_MESSAGE, 429)
         }
@@ -98,8 +104,8 @@ export default class OAuthController{
         }
         const model = new Model(ctx)
         let encryptToken = parseBearerToken(ctx.req.headers['authorization'])
-        // 生产环境 Authorization 是签名，真实 token 在 X-Access-Token；开发环境 Authorization 即明文 token
-        let realToken = ctx.req.headers['x-access-token'] || encryptToken
+        // 生产环境 Authorization 是签名，真实 token 必须来自 X-Access-Token；开发环境 Authorization 即明文 token
+        let realToken = config.NODE_ENV === 'development' ? encryptToken : ctx.req.headers['x-access-token']
         // 认证失效统一 401，xgrok-client 的刷新流程由独立 axios 实例承载，不会自触发
         if(!model.validateToken(encryptToken, realToken, ctx.req.headers['x-access-time'])){
             return ctx.result(new ResultModel(null,'无效的token',false,401))
@@ -125,13 +131,14 @@ export default class OAuthController{
         if(!isEmail(email)){
             return ctx.result(new ResultModel(null,'邮箱格式不正确！',false))
         }
-        // 同邮箱 60s 冷却，同时限制单 IP 小时额度，避免邮件额度被刷
-        if(!take(`sendCodeEmail:${email}`, LIMIT.sendCodeEmail.limit, LIMIT.sendCodeEmail.windowMs)){
+        // 先校验双维度限额再同时扣减，避免被 IP 限额拒绝时误消耗目标邮箱冷却
+        let _emailKey = `sendCodeEmail:${normalizeIdentity(email)}`
+        let _ipKey = `sendCodeIp:${clientIp(ctx)}`
+        if(count(_emailKey) >= LIMIT.sendCodeEmail.limit || count(_ipKey) >= LIMIT.sendCodeIp.limit){
             return ctx.result(new ResultModel(null,'操作过于频繁，请稍后再试！',false))
         }
-        if(!take(`sendCodeIp:${clientIp(ctx)}`, LIMIT.sendCodeIp.limit, LIMIT.sendCodeIp.windowMs)){
-            return ctx.result(new ResultModel(null,'操作过于频繁，请稍后再试！',false))
-        }
+        store.add(_emailKey, LIMIT.sendCodeEmail.windowMs)
+        store.add(_ipKey, LIMIT.sendCodeIp.windowMs)
         const emailModel = new EmailModel(ctx.validatedQuery)
         emailModel.status = status.enable
         emailModel.is_delete = isDelete.false
@@ -175,6 +182,8 @@ export default class OAuthController{
     @tag
     @body(UsersModel.swaggerDocument)
     async register(ctx){
+        // 限流必须前置在查重之前，防止通过注册接口绕过 checkUserIsExist 频控批量枚举账号
+        await this._checkCodeLimit(ctx)
         const userModel = new UsersModel(ctx.validatedBody)
         const {client_id,code} = ctx.validatedBody
         if(!isEmail(userModel.username)){
@@ -186,7 +195,6 @@ export default class OAuthController{
         if(await this._checkUserIsExist(userModel.username)){
             return ctx.result(new ResultModel(null,'该邮箱已注册',false))
         }
-        await this._checkCodeLimit(ctx)
         if(await this._validateCode(userModel.username,code)){
             const client = await this.oauthClientsService.queryOAuthClients({client_id})
             if(!client){
@@ -278,10 +286,12 @@ export default class OAuthController{
      * 验证码错误累计达阈值后作废该邮箱下所有可用验证码，阻断 6 位码在线爆破
      */
     async _recordCodeFailure(email){
-        let _errorKey = `codeError:${email}`
+        let _normalized = normalizeIdentity(email)
+        if(!_normalized) return
+        let _errorKey = `codeError:${_normalized}`
         store.add(_errorKey, LIMIT.codeErrorEmail.windowMs)
         if(count(_errorKey) < LIMIT.codeErrorEmail.limit) return
         reset(_errorKey)
-        await this.oAuthUsersService.disableValidateCode(email)
+        await this.oAuthUsersService.disableValidateCode(_normalized)
     }
 }

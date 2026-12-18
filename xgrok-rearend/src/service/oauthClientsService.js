@@ -29,8 +29,8 @@ export default class OAuthClientsService {
         if(!res){
             return null
         }
-        // 注册链路只按 client_id 查客户端；鉴权链路必须比对 secret
-        if(isNonEmptyString(oAuthClientsModel.client_secret)
+        // 注册链路不传 client_secret；调用方显式传入该字段时必须严格比对（空串也拒绝）
+        if(query?.client_secret !== undefined
             && !safeEqual(res.client_secret, oAuthClientsModel.client_secret)){
             return null
         }

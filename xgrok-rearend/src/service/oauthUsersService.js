@@ -246,15 +246,17 @@ export default class OAuthUsersService {
 
     async editUser(userModel) {
         userModel.modified_time = userModel.modified_time || new Date().valueOf()
+        let _passwordChanged = false
         if(isNonEmptyString(userModel.password)){
             userModel.password = await hashPassword(userModel.password)
+            _passwordChanged = true
         }else{
             delete userModel.password
         }
         userModel = this._omitUndefined(userModel)
         let res = await prisma.OAuthUsers.update({where: {id: userModel.id}, data: userModel});
-        // 禁用或逻辑删除后旧会话必须立即失效，同时断开该用户的 WebSocket 长连接
-        if(userModel.status===status.disable || userModel.is_delete===isDelete.true){
+        // 改密、禁用或逻辑删除后旧会话必须立即失效，同时断开该用户的 WebSocket 长连接
+        if(_passwordChanged || userModel.status===status.disable || userModel.is_delete===isDelete.true){
             await this.revokeTokens(userModel.id)
             global.webSocket&&global.webSocket.closeUserClient(userModel.id)
         }

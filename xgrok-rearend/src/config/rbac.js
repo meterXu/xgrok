@@ -48,9 +48,12 @@ const manageRoutes = [
 const manageRouteSet = new Set(manageRoutes.map(c => `${c.method} ${c.path.toLowerCase()}`))
 
 export function isManageRoute(method, path) {
+    // koa-router 会为每个 GET 路由自动挂载 HEAD，必须一并按 get 拦截防止绕过
+    let _method = String(method || "").toLowerCase()
+    if(_method === "head") _method = "get"
     // 路由默认大小写不敏感，这里统一小写比较，防止用大写路径绕过管理员独占校验
     let _path = typeof path === 'string' ? path.toLowerCase() : path
-    return manageRouteSet.has(`${String(method || "").toLowerCase()} ${_path}`)
+    return manageRouteSet.has(`${_method} ${_path}`)
 }
 
 export function isAdmin(user) {

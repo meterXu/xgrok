@@ -27,10 +27,13 @@ export default class Model {
         }
         this.ctx=ctx
     }
-    static createNewToken(type='accessToken'){
+    static createNewToken(type='accessToken', clientId=null){
+        let _ttl = type==='accessToken'
+            ? (clientId==='manage'?config.manageAccessTokenExpiresTime:config.accessTokenExpiresTime)
+            : config.refreshTokenExpiresTime
         return {
             value:randomToken(),
-            expiresTime:new Date(new Date().valueOf()+(type==='accessToken'?config.accessTokenExpiresTime:config.refreshTokenExpiresTime))
+            expiresTime:new Date(new Date().valueOf()+_ttl)
         }
     }
     async getUser(username, password){
@@ -86,7 +89,7 @@ export default class Model {
         return _accessToken;
     }
     async generateAccessToken(client, user, scope){
-        return Model.createNewToken()
+        return Model.createNewToken('accessToken', client?.client_id)
     }
     async generateRefreshToken(client, user, scope){
         return Model.createNewToken('refreshToken')

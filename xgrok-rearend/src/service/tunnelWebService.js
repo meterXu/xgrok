@@ -3,6 +3,7 @@ import {checkUrl, randomUUID} from "../utils/index.js";
 import {isDelete, status, tunnelType} from "../utils/enum.js";
 import {Prisma} from "@prisma/client";
 import prisma from "../utils/prisma.js"
+import {isNonEmptyString} from "../utils/security.js"
 
 export default class TunnelWebService {
     constructor() {
@@ -60,6 +61,10 @@ export default class TunnelWebService {
     }
 
     async editTunnelWeb(tunnelWebModel, creator) {
+        // 无 id 时 Prisma updateMany 会忽略 undefined 条件导致全表更新，管理员路径也必须守卫
+        if(!isNonEmptyString(tunnelWebModel?.id)){
+            return new ResultModel(null,'请求参数不正确！',false,400)
+        }
         tunnelWebModel.modified_time = tunnelWebModel.modified_time||Date.now().valueOf()
         // 先确认归属，避免非管理员改他人记录
         if(creator && !await this.detailTunnelWeb({id: tunnelWebModel.id}, creator)){
@@ -79,6 +84,9 @@ export default class TunnelWebService {
     }
 
     async delTunnelWeb(id, creator) {
+        if(!isNonEmptyString(id)){
+            return new ResultModel(null,'请求参数不正确！',false,400)
+        }
         if(creator && !await this.detailTunnelWeb({id}, creator)){
             return new ResultModel(null,'无权操作该数据！',false,403)
         }

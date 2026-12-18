@@ -2,6 +2,7 @@ import {randomUUID} from "../utils/index.js";
 import {isDelete, status} from "../utils/enum.js";
 
 import prisma from "../utils/prisma.js"
+import {isNonEmptyString} from "../utils/security.js"
 export default class ClientService {
     constructor() {
     }
@@ -79,6 +80,10 @@ export default class ClientService {
     }
 
     async editClient(clientModel, creator) {
+        // 无 id 时 Prisma updateMany 会忽略 undefined 条件导致全表更新，管理员路径也必须守卫
+        if(!isNonEmptyString(clientModel?.id)){
+            return null
+        }
         clientModel.modified_time = clientModel.modified_time||new Date().valueOf()
         if(creator){
             if(!await this.detailClient({id: clientModel.id}, creator)){
@@ -99,6 +104,9 @@ export default class ClientService {
     }
 
     async delClient(id, creator) {
+        if(!isNonEmptyString(id)){
+            return null
+        }
         if(creator && !await this.detailClient({id}, creator)){
             return null
         }

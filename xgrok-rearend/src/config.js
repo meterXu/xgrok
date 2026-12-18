@@ -1,11 +1,13 @@
 import dotenv from 'dotenv'
+import fs from 'fs'
 import path from 'path'
 
 const RAW_ENV = (process.env.NODE_ENV||'').trim()
 
-// 必须在 dotenv 之前取原始值：环境文件里的 NODE_ENV 不能反过来把生产降级成 development
-// 进程变量未显式设置时按生产严格模式运行（fail-closed），同时统一 trim
-const RESOLVED_ENV = RAW_ENV||'production'
+// 显式设置了 NODE_ENV 时优先按其运行（防止环境文件反过来把生产降级成 development）；
+// 未显式设置时仅当本地存在 .env.development 才回落 development，生产环境无该文件仍保持 production（fail-closed）
+const HAS_DEV_ENV = fs.existsSync(path.resolve('.env.development'))
+const RESOLVED_ENV = RAW_ENV || (HAS_DEV_ENV ? 'development' : 'production')
 process.env.NODE_ENV = RESOLVED_ENV
 
 dotenv.config({
@@ -49,6 +51,7 @@ export default {
     logIgnores:['/api/server/checkserveronline'],
     grants:['password'],
     accessTokenExpiresTime:Number(process.env.accessTokenExpiresTime)||3600*24*7*1000, //有效期7天
+    manageAccessTokenExpiresTime:Number(process.env.manageAccessTokenExpiresTime)||3600*24*1000, //管理端有效期24小时
     refreshTokenExpiresTime:Number(process.env.refreshTokenExpiresTime)||3600*24*30*1000, //有效期30天
     send_mail_user:process.env.send_mail_user||null,
     send_mail_password:process.env.send_mail_password||null,

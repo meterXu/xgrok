@@ -40,10 +40,10 @@ export default class OAuthService{
         if(!token){
             return null
         }
-        if(token.accessToken!==accessToken || Number(token.refreshTokenExpiresAt) < Date.now()){
+        if(!safeEqual(token.accessToken, accessToken) || Number(token.refreshTokenExpiresAt) <= Date.now()){
             return null
         }
-        let nowAccessToken = Model.createNewToken()
+        let nowAccessToken = Model.createNewToken('accessToken', token.client?.clientId)
         let nowRefreshToken = Model.createNewToken('refreshToken')
         // 原子轮换：删除与创建同事务，且以 count===1 阻断并发重放
         let rotateRes = await this.oauthTokensService.rotateToken({

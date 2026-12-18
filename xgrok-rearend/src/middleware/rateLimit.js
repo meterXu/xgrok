@@ -1,4 +1,6 @@
 // 进程内滑动窗口限流：预留 Store 接口，未来扩容多实例时可无痛替换为 Redis 实现
+const MAX_KEYS = 100000
+
 class MemoryStore {
     constructor() {
         this.hits = new Map()
@@ -24,6 +26,13 @@ class MemoryStore {
     }
 
     add(key, windowMs) {
+        if(!this.hits.has(key) && this.hits.size >= MAX_KEYS) {
+            this.clearExpired()
+            if(this.hits.size >= MAX_KEYS) {
+                let _oldest = this.hits.keys().next().value
+                if(_oldest !== undefined) this.hits.delete(_oldest)
+            }
+        }
         let _records = this.hits.get(key) || []
         _records.push(Date.now() + windowMs)
         this.hits.set(key, _records)

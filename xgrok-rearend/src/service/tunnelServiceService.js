@@ -4,6 +4,7 @@ import {isDelete, status,serviceType} from "../utils/enum.js";
 import {Prisma} from "@prisma/client";
 import OrderService from "./orderService";
 import prisma from "../utils/prisma.js"
+import {isNonEmptyString} from "../utils/security.js"
 
 export default class TunnelServiceService {
     constructor() {
@@ -66,6 +67,10 @@ export default class TunnelServiceService {
     }
 
     async editTunnelService(tunnelServiceModel, creator) {
+        // 无 id 时 Prisma updateMany 会忽略 undefined 条件导致全表更新，管理员路径也必须守卫
+        if(!isNonEmptyString(tunnelServiceModel?.id)){
+            return new ResultModel(null,'请求参数不正确！',false,400)
+        }
         tunnelServiceModel.modified_time = tunnelServiceModel.modified_time||new Date().valueOf()
         if(creator && !await this.detailTunnelService({id: tunnelServiceModel.id}, creator)){
             return new ResultModel(null,'无权操作该数据！',false,403)
@@ -84,6 +89,9 @@ export default class TunnelServiceService {
     }
 
     async delTunnelService(id, creator) {
+        if(!isNonEmptyString(id)){
+            return new ResultModel(null,'请求参数不正确！',false,400)
+        }
         if(creator && !await this.detailTunnelService({id}, creator)){
             return new ResultModel(null,'无权操作该数据！',false,403)
         }
