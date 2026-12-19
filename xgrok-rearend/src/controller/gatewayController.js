@@ -3,7 +3,6 @@ import ResultModel from "../model/sys/resultModel.js";
 import GatewayService from "../service/gatewayService.js";
 import AlipayNotifyModel from "../model/alipayNotifyModel.js";
 import EmailService from "../service/emailService";
-import {isSysPaySuccess} from "../utils/index.js";
 
 const tag = tags(['gateway'])
 export default class GatewayController {
@@ -31,19 +30,18 @@ export default class GatewayController {
         console.log('alipay notify post formData',ctx.request.body)
         const alipayNotifyModel = new AlipayNotifyModel(ctx.request.body)
         const result = await this.gatewayService.dealWithNotify(alipayNotifyModel)
-        // 仅在订单真正付款成功（TRADE_SUCCESS/TRADE_FINISHED）时才通知前端，
-        // 避免扫码未支付（WAIT_BUYER_PAY）或交易关闭（TRADE_CLOSED）误推支付成功
-        if(result && isSysPaySuccess(result.pay_status)){
-            // 向前端发送付款状态
+        // 仅在订单首次原子进入付款成功态（TRADE_SUCCESS/TRADE_FINISHED）时推送前端，避免重复通知误推
+        if(result?.firstPaidSuccess && result.order){
             global.webSocket.sendToClient({
                 type:'order',
-                userId:result.creator,
+                userId:result.order.creator,
                 isPaySuccess:true,
-                orderId:result.id
+                orderId:result.order.id
             })
         }
-        const res = new ResultModel(null, null, !!result)
-        ctx.result(res)
+        // 支付宝异步通知协议要求响应体严格返回纯文本 "success"，否则支付宝会在 25 小时内持续重推
+        ctx.type = 'text/plain'
+        ctx.body = result?.ok ? 'success' : 'failure'
     }
 
 }

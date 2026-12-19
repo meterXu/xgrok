@@ -230,6 +230,65 @@ export default class OrderService {
         });
     }
 
+    /**
+     * 原子单向推进订单支付状态，避免乱序/重放回调把已付款状态倒退回未付款，
+     * 同时保证并发场景下仅首次进入付款成功态的调用方获得 firstPaidSuccess=true。
+     */
+    async transitionPayStatus(orderId, targetStatus, extraData = {}) {
+        const now = Date.now()
+        const updateData = {
+            pay_status: targetStatus,
+            modified_time: now,
+            ...Object.fromEntries(Object.entries(extraData).filter(([, value]) => value !== undefined)),
+        }
+
+        // 付款成功态（TRADE_SUCCESS / TRADE_FINISHED）：仅允许从非成功态原子跃迁一次
+        if (isSysPaySuccess(targetStatus)) {
+            const firstPaidRes = await prisma.ng_order.updateMany({
+                where: {
+                    id: orderId,
+                    pay_status: { in: [payStatus.unPayment, payStatus.paymentClose] },
+                },
+                data: updateData,
+            })
+            if (firstPaidRes.count === 1) {
+                const order = await this.detailOrder({ id: orderId })
+                return { updated: true, firstPaidSuccess: true, order }
+            }
+            // 允许从 TRADE_SUCCESS(1) 单向同步到 TRADE_FINISHED(4)，不再触发成功邮件
+            if (targetStatus === payStatus.paymentFinished) {
+                const finishRes = await prisma.ng_order.updateMany({
+                    where: {
+                        id: orderId,
+                        pay_status: payStatus.paymentSuccess,
+                    },
+                    data: updateData,
+                })
+                const order = await this.detailOrder({ id: orderId })
+                return { updated: finishRes.count === 1, firstPaidSuccess: false, order }
+            }
+            const order = await this.detailOrder({ id: orderId })
+            return { updated: false, firstPaidSuccess: false, order }
+        }
+
+        // 关闭态（TRADE_CLOSED）：仅允许从未付款态跃迁，禁止覆盖已付款或已退款订单
+        if (targetStatus === payStatus.paymentClose) {
+            const closeRes = await prisma.ng_order.updateMany({
+                where: {
+                    id: orderId,
+                    pay_status: payStatus.unPayment,
+                },
+                data: updateData,
+            })
+            const order = await this.detailOrder({ id: orderId })
+            return { updated: closeRes.count === 1, firstPaidSuccess: false, order }
+        }
+
+        // 未付款态（WAIT_BUYER_PAY 等）：禁止覆盖任何已有状态，直接幂等返回当前订单
+        const order = await this.detailOrder({ id: orderId })
+        return { updated: false, firstPaidSuccess: false, order }
+    }
+
     async checkOrder(orderId, creator){
         const orderModel = await this.detailOrder({id:orderId}, creator)
         if(orderModel){
@@ -239,14 +298,15 @@ export default class OrderService {
                 const _aliPayStatusSys = aliPayPaymentToSys(alipayOrderRes.tradeStatus)
                 console.log(`alipay return order status is ${JSON.stringify(alipayOrderRes)}`)
                 if(orderModel.pay_status!==_aliPayStatusSys){
-                    orderModel.pay_status = _aliPayStatusSys
-                    orderModel.payed_time = alipayOrderRes.sendPayDate?new Date(alipayOrderRes.sendPayDate).valueOf():null
-                    const editRes = await this.editOrder(orderModel)
-                    if(editRes){
+                    const payedTime = alipayOrderRes.sendPayDate?new Date(alipayOrderRes.sendPayDate).valueOf():undefined
+                    const transitionRes = await this.transitionPayStatus(orderModel.id, _aliPayStatusSys, {
+                        payed_time: payedTime,
+                    })
+                    if(transitionRes.firstPaidSuccess){
                         let user = await this.oauthUsersService.detail(orderModel.creator)
                         let product = await this.productService.detailProduct({id:orderModel.product_id})
-                        if(isSysPaySuccess(_aliPayStatusSys)&&user&&product&&isEmail(user.username)){
-                            // 发送付款成功邮件
+                        if(user&&product&&isEmail(user.username)){
+                            // 仅首次原子进入付款成功态时发送付款成功邮件
                             console.log(`Send an email about the user[${user.username}]'s order, order's payment status is [${alipayOrderRes.tradeStatus}]`)
                             const emailContent = getPaySuccessEmail({
                                 out_trade_no:alipayOrderRes.outTradeNo,
@@ -255,12 +315,14 @@ export default class OrderService {
                                 trade_status:alipayOrderRes.tradeStatus,
                                 subject:getSubjectName(product.name,orderModel.pay_num)
                             })
-                            await this.emailService.sendEmail(user.username,emailContent.subject,emailContent.html)
+                            try {
+                                await this.emailService.sendEmail(user.username,emailContent.subject,emailContent.html)
+                            } catch (err) {
+                                console.error(`Send payment success email failed for order[${orderModel.id}]:`, err)
+                            }
                         }
-                        return _aliPayStatusSys
-                    }else{
-                        return payStatus.paymentClose
                     }
+                    return transitionRes.order?transitionRes.order.pay_status:_aliPayStatusSys
                 }else{
                     return orderModel.pay_status
                 }
@@ -276,11 +338,13 @@ export default class OrderService {
         const order = await this.detailOrder({id:orderId}, creator)
         if(!order) return false
         if(order.pay_status===payStatus.unPayment){// 真的没有付款
-            order.pay_status=payStatus.paymentClose
+            const transitionRes = await this.transitionPayStatus(order.id, payStatus.paymentClose)
+            if(!transitionRes.updated){
+                return transitionRes.order?.pay_status===payStatus.paymentClose
+            }
             // 关闭订单
-            const editRes = await this.editOrder(order)
             await this.closeAliPayOrder(order.trade_no)
-            return !!editRes
+            return true
         }else {
             return order.pay_status===payStatus.paymentClose
         }

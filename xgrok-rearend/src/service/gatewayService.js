@@ -1,11 +1,10 @@
 import OrderService from "./orderService.js";
 import {notifyStatus} from "../utils/enum.js";
-import {aliPayPaymentToSys, getPaySuccessEmail, isEmail, isSysPaySuccess} from "../utils/index.js";
+import {aliPayPaymentToSys, getPaySuccessEmail, isEmail} from "../utils/index.js";
 import EmailService from "./emailService.js";
 import OAuthUsersService from "./oauthUsersService.js";
 import config from "../config.js";
 
-import prisma from "../utils/prisma.js"
 export default class GatewayService {
     constructor() {
         if(!this.orderService){
@@ -23,31 +22,37 @@ export default class GatewayService {
     }
 
     async dealWithNotify(alipayNotifyModel){
-        if(alipayNotifyModel.isSignPass()){
-            const order = await this.orderService.detailOrderByOrderId({trade_no:alipayNotifyModel.out_trade_no})
-            const _aliPayPaymentToSys  = aliPayPaymentToSys(alipayNotifyModel.trade_status)
-            if(!order || alipayNotifyModel.app_id!==config.alipay_appId){
-                return false
-            }
-            if(order.pay_status!==_aliPayPaymentToSys){
-                order.payed_time = alipayNotifyModel.gmt_payment?new Date(alipayNotifyModel.gmt_payment).valueOf():order.payed_time
-                order.pay_status = _aliPayPaymentToSys
-                order.is_notify = notifyStatus.yes
-                order.notify_time = alipayNotifyModel.gmt_create?new Date(alipayNotifyModel.gmt_create).valueOf():Date.now()
-                let res = await this.orderService.editOrder(order)
-                let user = await this.oauthUsersService.detail(order.creator)
-                if(res&&user&&isSysPaySuccess(_aliPayPaymentToSys)&&isEmail(user.username)){
-                    // 发送付款成功邮件
-                    console.log(`Send an email about the user[${user.username}]'s order, order's payment status is [${alipayNotifyModel.trade_status}]`)
-                    const emailContent = getPaySuccessEmail(alipayNotifyModel)
+        if(!alipayNotifyModel.isSignPass()){
+            return {ok: false, firstPaidSuccess: false, order: null}
+        }
+        const order = await this.orderService.detailOrderByOrderId({trade_no:alipayNotifyModel.out_trade_no})
+        if(!order || alipayNotifyModel.app_id!==config.alipay_appId){
+            return {ok: false, firstPaidSuccess: false, order: null}
+        }
+        const _aliPayPaymentToSys = aliPayPaymentToSys(alipayNotifyModel.trade_status)
+        const extraData = {
+            is_notify: notifyStatus.yes,
+            notify_time: alipayNotifyModel.gmt_create?new Date(alipayNotifyModel.gmt_create).valueOf():Date.now(),
+            payed_time: alipayNotifyModel.gmt_payment?new Date(alipayNotifyModel.gmt_payment).valueOf():undefined,
+        }
+        const transitionRes = await this.orderService.transitionPayStatus(order.id, _aliPayPaymentToSys, extraData)
+        if(transitionRes.firstPaidSuccess){
+            let user = await this.oauthUsersService.detail(order.creator)
+            if(user&&isEmail(user.username)){
+                // 仅首次原子跃迁为付款成功态时发送邮件；发信失败不阻断向支付宝返回 success
+                console.log(`Send an email about the user[${user.username}]'s order, order's payment status is [${alipayNotifyModel.trade_status}]`)
+                const emailContent = getPaySuccessEmail(alipayNotifyModel)
+                try {
                     await this.emailService.sendEmail(user.username,emailContent.subject,emailContent.html)
+                } catch (err) {
+                    console.error(`Send payment success email failed for order[${order.id}]:`, err)
                 }
-                return  res
-            }else{
-                return order
             }
-        }else{
-            return false
+        }
+        return {
+            ok: true,
+            firstPaidSuccess: transitionRes.firstPaidSuccess,
+            order: transitionRes.order || order,
         }
     }
 }
