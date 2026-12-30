@@ -38,6 +38,7 @@ export default {
         ,'/api/server/checkserveronline'
         ,'/api/version/latest'
         ,'/api/version/list'
+        ,'/api/product/query'
         ,'/oauth/authorize'
         ,'/oauth/refreshtoken'
         ,'/oauth/sendvalidatecode'
