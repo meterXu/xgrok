@@ -39,6 +39,7 @@ export default {
         ,'/api/version/latest'
         ,'/api/version/list'
         ,'/api/product/query'
+        ,'/api/assets/detail'
         ,'/oauth/authorize'
         ,'/oauth/refreshtoken'
         ,'/oauth/sendvalidatecode'

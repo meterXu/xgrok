@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { ISSUES_URL } from '@/api'
+import { onMounted, ref } from 'vue'
+import { detailAssets, ISSUES_URL } from '@/api'
 import UiPopover from './ui/UiPopover.vue'
 import AppIcon from './AppIcon.vue'
 
@@ -12,8 +12,36 @@ withDefaults(defineProps<{
   placement: 'bottom'
 })
 
-const qqGroupQr = (import.meta.env.VITE_APP_qqGroupQr || '').trim()
+const qrPath = ref('')
+const loading = ref(false)
 const imgError = ref(false)
+
+onMounted(() => {
+  loadQqGroupQr()
+})
+
+async function loadQqGroupQr() {
+  if (import.meta.env.SSR) return
+  loading.value = true
+  try {
+    const path = await fetchQqGroupQrOnce()
+    qrPath.value = path
+  } finally {
+    loading.value = false
+  }
+}
+</script>
+
+<script lang="ts">
+let cachedQrPromise: Promise<string> | null = null
+
+function fetchQqGroupQrOnce(): Promise<string> {
+  if (!cachedQrPromise) {
+    cachedQrPromise = detailAssets('qq_group_qr')
+      .then((res) => res?.data?.path || '')
+  }
+  return cachedQrPromise
+}
 </script>
 
 <template>
@@ -33,11 +61,15 @@ const imgError = ref(false)
           XGROK 官方 QQ 交流群
         </div>
         <div
-          v-if="qqGroupQr && !imgError"
+          v-if="loading && !qrPath"
+          class="w-full aspect-square rounded-lg ui-skeleton mb-2"
+        />
+        <div
+          v-else-if="qrPath && !imgError"
           class="bg-white p-1.5 rounded-lg border border-[var(--portal-border)] mb-2"
         >
           <img
-            :src="qqGroupQr"
+            :src="qrPath"
             alt="XGROK QQ 交流群二维码"
             class="w-full aspect-square object-contain block rounded"
             @error="imgError = true"
@@ -48,8 +80,8 @@ const imgError = ref(false)
           class="w-full aspect-square rounded-lg border border-dashed border-[var(--portal-border-hover)] bg-[var(--portal-bg-elevated)] flex flex-col items-center justify-center p-3 mb-2"
         >
           <AppIcon name="qq" :size="32" class="text-[var(--portal-primary)] mb-2" />
-          <span class="text-xs font-medium text-[var(--portal-text-primary)]">二维码占位</span>
-          <span class="text-[11px] text-[var(--portal-text-muted)] mt-1">群二维码链接即将更新</span>
+          <span class="text-xs font-medium text-[var(--portal-text-primary)]">暂未获取到二维码</span>
+          <span class="text-[11px] text-[var(--portal-text-muted)] mt-1">请稍后刷新重试</span>
         </div>
         <div class="text-xs text-[var(--portal-text-secondary)]">
           扫码入群交流，或前往

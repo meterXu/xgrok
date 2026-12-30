@@ -1,6 +1,5 @@
 import request from './request'
-import type { PaginationDataType, ProductType, ResultType, VersionReleaseType } from '@/libs/types'
-
+import type { AssetType, PaginationDataType, ProductType, ResultType, VersionReleaseType } from '@/libs/types'
 export const REPOSITORY_URL = 'https://github.com/meterXu/xgrok'
 export const ISSUES_URL = 'https://github.com/meterXu/xgrok/issues'
 export const RELEASES_URL = 'https://github.com/meterXu/xgrok/releases/latest'
@@ -40,4 +39,10 @@ export async function queryProduct(): Promise<ProductType[]> {
         return res.data.records
     }
     throw new Error(res?.message || '获取价格列表失败！')
+}
+
+export function detailAssets(name: string): Promise<ResultType<AssetType>> {
+    return request.get<any, ResultType<AssetType>>('/assets/detail', {
+        params: { name }
+    })
 }

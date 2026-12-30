@@ -18,6 +18,14 @@ export interface ProductType {
     is_delete?: number
 }
 
+export interface AssetType {
+    id?: string
+    name: string
+    path: string
+    type?: string
+    size?: string
+}
+
 export interface PaginationDataType<T> {
     total: number
     records: T[]
