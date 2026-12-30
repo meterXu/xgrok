@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="zh-CN" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="shortcut icon" href="/icon.ico" />
+  <title>XGROK - 开源跨平台内网穿透工具</title>
+  <meta name="description" content="XGROK 是一款开源、简单、自由的内网穿透工具，支持 HTTP/HTTPS、TCP/UDP 与 STCP 加密点对点访问，提供 Windows、macOS 桌面端与 Docker Web 版。" />
+  <meta name="keywords" content="xgrok,内网穿透,端口映射,frp,反向代理,STCP,Docker内网穿透,私有化部署" />
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem('xgrok-portal-theme')
+        var isLight = saved === 'light'
+        document.documentElement.classList.toggle('dark', !isLight)
+        document.documentElement.setAttribute('data-theme', isLight ? 'light' : 'dark')
+      } catch (e) {}
+    })()
+  </script>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
