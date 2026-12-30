@@ -15,7 +15,7 @@ sudo spctl  --master-disable
 
 接着打开【系统偏好设置】，选择【安全性与隐私】，选择【通用】，可以看到【任何来源】已经选定。
 
-![b2.webp](../../../assets/b2.webp)
+![b2.webp](/doc-images/mac/b2.webp)
 
 接着打开文件进行安装。
 
@@ -35,4 +35,4 @@ sudo xattr -r -d com.apple.quarantine /Applications/xgrok.app
 ```
 回到终端窗口按回车，输入系统密码回车即可。
 
-![b3.webp](../../../assets/b3.webp)
+![b3.webp](/doc-images/mac/b3.webp)

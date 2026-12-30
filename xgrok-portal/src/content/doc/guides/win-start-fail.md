@@ -1,5 +1,5 @@
 在windows下启动服务，有可能会遇到如下图“启动失败”的问题，大概率是因为杀毒软件对xgrok-core进行了屏蔽。
-![3.webp](../../../assets/3.webp)
+![3.png](/doc-images/win/3.png)
 
 你可以尝试如下步骤进行解决：
 1. 关闭杀毒软件（360杀毒，360安全卫士，QQ安全卫士，Windows Defender）
