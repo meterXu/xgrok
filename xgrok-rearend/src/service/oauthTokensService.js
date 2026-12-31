@@ -1,8 +1,12 @@
 import {randomUUID} from "../utils/index.js";
 import {isDelete,status} from "../utils/enum.js";
 import OAuthTokensModel from "../model/oauthTokensModel.js";
-const {Prisma,PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import {isNonEmptyString} from "../utils/security.js";
+const {Prisma} = require("@prisma/client")
+import prisma from "../utils/prisma.js"
+
+// 同一 (user_id, client_id) 只保留最新 N 条活跃会话，防止无限堆积
+const MAX_ACTIVE_TOKEN = 5;
 
 export default class OAuthTokensService {
     constructor() {
@@ -10,12 +14,19 @@ export default class OAuthTokensService {
 
     async queryOAuthToken(query) {
         const oauthTokensModel = new OAuthTokensModel(query)
+        // 空条件会退化成无 WHERE 全表查询并返回首位记录，必须拒绝
+        const _hasIdentity = isNonEmptyString(oauthTokensModel.access_token)
+            || isNonEmptyString(oauthTokensModel.refresh_token)
+            || isNonEmptyString(oauthTokensModel.user_id)
+        if(!_hasIdentity){
+            return null
+        }
         let where = [
-            oauthTokensModel.access_token && Prisma.sql`a.access_token = ${oauthTokensModel.access_token}`,
-            oauthTokensModel.refresh_token && Prisma.sql`a.refresh_token = ${oauthTokensModel.refresh_token}`,
+            isNonEmptyString(oauthTokensModel.access_token) && Prisma.sql`a.access_token = ${oauthTokensModel.access_token}`,
+            isNonEmptyString(oauthTokensModel.refresh_token) && Prisma.sql`a.refresh_token = ${oauthTokensModel.refresh_token}`,
             oauthTokensModel.refresh_token_expires_at && Prisma.sql`a.refresh_token_expires_at >= ${oauthTokensModel.refresh_token_expires_at}`,
-            oauthTokensModel.user_id && Prisma.sql`a.user_id = ${oauthTokensModel.user_id}`,
-            oauthTokensModel.client_id && Prisma.sql`a.client_id = ${oauthTokensModel.client_id}`,
+            isNonEmptyString(oauthTokensModel.user_id) && Prisma.sql`a.user_id = ${oauthTokensModel.user_id}`,
+            isNonEmptyString(oauthTokensModel.client_id) && Prisma.sql`a.client_id = ${oauthTokensModel.client_id}`,
         ].filter(Boolean)
         const querySql = Prisma.sql`
         select
@@ -61,7 +72,7 @@ export default class OAuthTokensService {
         }
     }
     async createOAuthToken(oauthTokensModel) {
-        return prisma.OAuthTokens.create({
+        let res = await prisma.OAuthTokens.create({
             data:{
                 id:oauthTokensModel.id||randomUUID(),
                 access_token:oauthTokensModel.accessToken,
@@ -73,6 +84,21 @@ export default class OAuthTokensService {
                 created_time:new Date().valueOf(),
             }
         })
+        await this.trimActiveTokens(oauthTokensModel.user.id, oauthTokensModel.client.id)
+        return res
+    }
+
+    async trimActiveTokens(userId, clientId) {
+        if(!isNonEmptyString(userId) || !isNonEmptyString(clientId)) return
+        let records = await prisma.OAuthTokens.findMany({
+            where: {user_id: userId, client_id: clientId},
+            orderBy: {created_time: 'desc'},
+            select: {id: true}
+        })
+        let _overflow = records.slice(MAX_ACTIVE_TOKEN).map(c=>c.id)
+        if(_overflow.length){
+            await prisma.OAuthTokens.deleteMany({where: {id: {in: _overflow}}})
+        }
     }
 
     async createOrUpdateOAuthToken(oauthTokensModel) {
@@ -137,50 +163,72 @@ export default class OAuthTokensService {
         });
     }
 
-    async deleteTokensByUserId(userId){
-        return prisma.OAuthTokens.deleteMany({
-            where: {
-                user_id: userId
-            }
-        });
-    }
-
-    async rotateToken(token, accessToken, refreshToken, now){
-        // 交互式事务：条件删除旧行（并发下仅一次成功）与插入新行原子完成
+    /**
+     * 原子轮换：并发刷新时只有第一个能删除成功，后续 count===0 直接失败
+     */
+    async rotateToken(data) {
+        if(!isNonEmptyString(data?.id) || !isNonEmptyString(data?.refresh_token)){
+            return null
+        }
         return prisma.$transaction(async (tx) => {
-            const delRes = await tx.OAuthTokens.deleteMany({
+            let deleted = await tx.OAuthTokens.deleteMany({
                 where: {
-                    id: token.id,
-                    refresh_token: token.refreshToken
+                    id: data.id,
+                    refresh_token: data.refresh_token
                 }
             })
-            if(delRes.count !== 1){
-                throw new Error('refresh_token 已使用')
+            if(deleted.count !== 1){
+                return null
             }
-            return tx.OAuthTokens.create({
-                data:{
-                    id:randomUUID(),
-                    access_token:accessToken.value,
-                    access_token_expires_at:accessToken.expiresTime.valueOf(),
-                    client_id:token.client.id,
-                    refresh_token:refreshToken.value,
-                    refresh_token_expires_at:refreshToken.expiresTime.valueOf(),
-                    user_id:token.user.id,
-                    created_time:now,
+            let res = await tx.OAuthTokens.create({
+                data: {
+                    id: randomUUID(),
+                    access_token: data.accessToken,
+                    access_token_expires_at: data.accessTokenExpiresAt,
+                    client_id: data.client_id,
+                    refresh_token: data.refreshToken,
+                    refresh_token_expires_at: data.refreshTokenExpiresAt,
+                    user_id: data.user_id,
+                    created_time: new Date().valueOf(),
                 }
             })
+            let records = await tx.OAuthTokens.findMany({
+                where: {user_id: data.user_id, client_id: data.client_id},
+                orderBy: {created_time: 'desc'},
+                select: {id: true}
+            })
+            let _overflow = records.slice(MAX_ACTIVE_TOKEN).map(c=>c.id)
+            if(_overflow.length){
+                await tx.OAuthTokens.deleteMany({where: {id: {in: _overflow}}})
+            }
+            return res
         })
     }
 
-    async detailToken(token){
-        // 校验 access_token 未过期、用户/客户端均启用，防止过期 token 建连
-        const rows = await prisma.$queryRaw`
-            select a.id, a.access_token, a.access_token_expires_at, a.client_id, a.user_id
-            from oauth_tokens a
-            inner join oauth_users b on a.user_id = b.id and b.status=${status.enable} and b.is_delete=${isDelete.false}
-            inner join oauth_clients c on a.client_id = c.id and c.status=${status.enable} and c.is_delete=${isDelete.false}
-            where a.access_token = ${token} and a.access_token_expires_at > ${new Date().valueOf()}
-            limit 1`
-        return rows.length ? rows[0] : null
+    detailToken(token){
+        if(!isNonEmptyString(token)) return null
+        return prisma.OAuthTokens.findFirst({
+            where:{
+                access_token:token
+            }
+        })
+    }
+
+    /**
+     * 定时清理：过期 refresh_token 与历史验证码，避免表无限膨胀
+     */
+    async clearExpired() {
+        let _now = Date.now()
+        let tokenRes = await prisma.OAuthTokens.deleteMany({
+            where: {
+                refresh_token_expires_at: {lt: _now}
+            }
+        })
+        let emailRes = await prisma.ng_email.deleteMany({
+            where: {
+                expire_time: {lt: _now - 86400000}
+            }
+        })
+        return {token: tokenRes.count, email: emailRes.count}
     }
 }

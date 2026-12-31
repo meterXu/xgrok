@@ -1,8 +1,7 @@
 import {randomUUID} from "../utils/index.js";
 import {isDelete, status} from "../utils/enum.js";
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 export default class ProductService {
     constructor() {
     }

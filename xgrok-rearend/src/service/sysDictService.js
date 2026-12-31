@@ -4,8 +4,7 @@ import ResultModel from "../model/sys/resultModel.js";
 import {randomUUID} from "../utils/index.js";
 import {isDelete,status} from "../utils/enum.js";
 import SysDictModel from "../model/sysDictModel.js";
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 
 export default class SysDictService {
     constructor() {

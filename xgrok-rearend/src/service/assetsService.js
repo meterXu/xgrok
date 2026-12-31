@@ -1,5 +1,4 @@
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 const {status}  = require('../utils/enum')
 export default class AssetsService {
     constructor() {

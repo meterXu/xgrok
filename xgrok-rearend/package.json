@@ -15,7 +15,7 @@
     "generateClient": "npx prisma generate",
     "build": "rm -rf dist && babel src -d dist && cp -rp src/keys dist && npm run generateClient",
     "start": "rm -rf dist && babel src -d dist && cp -rp src/keys dist && node dist/index.js",
-    "dev": "set NODE_ENV=development&&nodemon --watch './src/**/*.js' --exec npm run start",
+    "dev": "export NODE_ENV=development&&nodemon --watch './src/**/*.js' --exec npm run start",
     "prod": "export NODE_ENV=production&&node dist/index.js"
   },
   "author": "isaac <xhgainxq@qq.com>",

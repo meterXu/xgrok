@@ -2,11 +2,11 @@ import OAuthUsersModel from "../model/oauthUsersModel.js";
 import {isDelete, roleId, status} from "../utils/enum.js";
 import {Prisma} from "@prisma/client";
 import {isNullOrUndefined, randomUUID} from "../utils/index.js";
+import {hashPassword, isNonEmptyString} from "../utils/security.js";
 import EmailService from "./emailService.js";
 import OrderByModel from "../model/sys/orderByModel.js";
 import PaginationModel from "../model/sys/paginationModel.js";
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 
 export default class OAuthUsersService {
     constructor() {
@@ -16,8 +16,13 @@ export default class OAuthUsersService {
 
     async queryOAuthUsers(query) {
         let oauthUsersModel = new OAuthUsersModel(query)
+        // 空条件会让 where 只剩 is_delete，退化成取表内首个用户，必须拒绝
+        if(!isNonEmptyString(oauthUsersModel.username) && !isNonEmptyString(oauthUsersModel.id)){
+            return null
+        }
         let where = [
-            oauthUsersModel.username && Prisma.sql`a.username = ${oauthUsersModel.username}`,
+            isNonEmptyString(oauthUsersModel.username) && Prisma.sql`a.username = ${oauthUsersModel.username}`,
+            isNonEmptyString(oauthUsersModel.id) && Prisma.sql`a.id = ${oauthUsersModel.id}`,
             Prisma.sql`a.is_delete = ${isDelete.false}`,
         ].filter(Boolean)
         let querySql = Prisma.sql`
@@ -33,10 +38,33 @@ export default class OAuthUsersService {
         }
     }
 
-    async register(userModel,validateCode){
+    async register(userModel,code){
+        if(!isNonEmptyString(userModel.username) || !isNonEmptyString(userModel.password) || !isNonEmptyString(code)){
+            return null
+        }
         userModel.id = randomUUID()
-        const res = await prisma.$transaction([
-            prisma.OAuthUsers.create({
+        userModel.password = await hashPassword(userModel.password)
+        // 与 changePwd 同样以 count===1 原子消费验证码，避免并发重复注册
+        let res = await prisma.$transaction(async (tx)=>{
+            let _codeRes = await tx.ng_email.updateMany({
+                where:{
+                    email: userModel.username,
+                    code: code,
+                    status: status.enable,
+                    is_delete: isDelete.false,
+                    expire_time: {
+                        gt: new Date().valueOf()
+                    }
+                },
+                data:{
+                    status:status.disable,
+                    modified_time:new Date().valueOf(),
+                }
+            })
+            if(_codeRes.count!==1){
+                return null
+            }
+            let _user = await tx.OAuthUsers.create({
                 data: {
                     id: userModel.id,
                     username: userModel.username,
@@ -50,8 +78,8 @@ export default class OAuthUsersService {
                     status: status.enable,
                     is_delete: isDelete.false,
                 }
-            }),
-            prisma.UserRole.create({
+            })
+            await tx.UserRole.create({
                 data:{
                     id:randomUUID(),
                     user_id:userModel.id,
@@ -60,89 +88,127 @@ export default class OAuthUsersService {
                     is_delete: isDelete.false,
                     created_time:new Date().valueOf(),
                 }
-            }),
-            prisma.ng_email.updateMany({
+            })
+            return _user
+        })
+        return res?[res]:null
+    }
+
+    async validateCode(emailQuery){
+        if(!isNonEmptyString(emailQuery?.email) || !isNonEmptyString(emailQuery?.code)){
+            return null
+        }
+        emailQuery = Object.assign(emailQuery, {
+            status: status.enable,
+            is_delete: isDelete.false,
+            expire_time: {
+                gt: new Date().valueOf(),
+            }
+        })
+        const queryRes = await this.emailService.queryEmail(new PaginationModel({pageNumber:1,pageSize:1}),new OrderByModel({}),emailQuery)
+        return queryRes[1].length>0?queryRes[1][0]:null
+    }
+
+    /**
+     * 以已通过验证码校验的 username 定位用户，前端传入的 id 一律忽略
+     */
+    async changePwd(username,password,code){
+        if(!isNonEmptyString(username) || !isNonEmptyString(password) || !isNonEmptyString(code)){
+            return null
+        }
+        let user = await this.queryOAuthUsers({username})
+        if(!user){
+            return null
+        }
+        let _password = await hashPassword(password)
+        // 验证码消费与改密同事务，count===1 才算抢占成功，阻断并发重复使用
+        let _changed = await prisma.$transaction(async (tx)=> {
+            let _codeRes = await tx.ng_email.updateMany({
                 where:{
-                    email:userModel.username,
-                    code:validateCode,
-                    status:status.enable,
-                    is_delete:isDelete.false,
+                    email: username,
+                    code: code,
+                    status: status.enable,
+                    is_delete: isDelete.false,
+                    expire_time: {
+                        gt: new Date().valueOf()
+                    }
                 },
                 data:{
                     status:status.disable,
                     modified_time:new Date().valueOf(),
                 }
             })
-        ])
-        return res
+            if(_codeRes.count!==1){
+                return false
+            }
+            await tx.OAuthUsers.update({
+                where: {
+                    id: user.id
+                },
+                data: {
+                    password: _password,
+                    modified_time: new Date().valueOf(),
+                }
+            })
+            await tx.OAuthTokens.deleteMany({
+                where: {
+                    user_id: user.id
+                }
+            })
+            return true
+        })
+        return _changed?user.id:null
     }
 
-    async validateCode(emailQuery){
-        emailQuery.expire_time = {
-            gt: new Date().valueOf(),
+    /**
+     * 验证码错误累计达阈值后作废该邮箱下所有可用验证码，阻断 6 位码在线爆破
+     */
+    async disableValidateCode(email){
+        if(!isNonEmptyString(email)){
+            return null
         }
-        // 强制仅匹配未消费、未删除的验证码
-        emailQuery.status = status.enable
-        emailQuery.is_delete = isDelete.false
-        const queryRes = await this.emailService.queryEmail(new PaginationModel({pageNumber:1,pageSize:1}),new OrderByModel({}),emailQuery)
-        return queryRes[1].length>0?queryRes[1][0]:null
-    }
-
-    async changePwd(userModel,validateCode){
-        const now = new Date().valueOf()
-        // 忽略客户端传入的 id，仅按 username 定位用户，杜绝跨账号 IDOR
-        const user = await this.queryOAuthUsers({username: userModel.username})
-        if(!user){
-            return false
-        }
-        // 原子消费验证码：仅当 邮箱+验证码 仍有效时消费一次
-        const consumed = await prisma.ng_email.updateMany({
+        return prisma.ng_email.updateMany({
             where:{
-                email: userModel.username,
-                code: validateCode,
+                email: email,
                 status: status.enable,
-                is_delete: isDelete.false,
-                expire_time: { gt: now }
+                expire_time: {
+                    gt: new Date().valueOf()
+                }
             },
             data:{
-                status: status.disable,
-                modified_time: now
+                status:status.disable,
+                modified_time:new Date().valueOf(),
             }
         })
-        if(consumed.count !== 1){
-            return false
-        }
-        // 更新密码并撤销该用户所有已签发 token
-        await prisma.$transaction([
-            prisma.OAuthUsers.update({
-                where: { id: user.id },
-                data: {
-                    password: userModel.password,
-                    modified_time: now
-                }
-            }),
-            prisma.OAuthTokens.deleteMany({ where: { user_id: user.id } })
-        ])
-        return true
+    }
+
+    async upgradePassword(userId,password){
+        let _password = await hashPassword(password)
+        return prisma.OAuthUsers.update({
+            where: {id: userId},
+            data: {
+                password: _password,
+                modified_time: new Date().valueOf(),
+            }
+        })
     }
 
     async detail(userId){
-        // 字段白名单，绝不回传 password
         return await prisma.OAuthUsers.findUnique({
             where:{
                 id:userId
             },
             select:{
-                id:true,
-                username:true,
-                nickname:true,
-                creator:true,
-                editor:true,
-                sort:true,
-                status:true,
-                is_delete:true,
-                created_time:true,
-                modified_time:true,
+                id: true,
+                username: true,
+                nickname: true,
+                creator: true,
+                editor: true,
+                sort: true,
+                status: true,
+                is_delete: true,
+                created_time: true,
+                modified_time: true
             }
         })
     }
@@ -180,29 +246,29 @@ export default class OAuthUsersService {
 
     async editUser(userModel) {
         userModel.modified_time = userModel.modified_time || new Date().valueOf()
-        // 字段白名单，避免前端任意覆盖审计/角色字段
-        const data = {
-            username: userModel.username,
-            nickname: userModel.nickname,
-            sort: userModel.sort,
-            status: userModel.status,
-            is_delete: userModel.is_delete,
-            modified_time: userModel.modified_time,
+        let _passwordChanged = false
+        if(isNonEmptyString(userModel.password)){
+            userModel.password = await hashPassword(userModel.password)
+            _passwordChanged = true
+        }else{
+            delete userModel.password
         }
-        if(userModel.password){
-            data.password = userModel.password
-        }
-        const res = await prisma.OAuthUsers.update({where: {id: userModel.id}, data: data})
-        // 禁用或删除用户时撤销其所有已签发 token
-        if(userModel.status === status.disable || userModel.is_delete === isDelete.true){
-            await prisma.OAuthTokens.deleteMany({where: {user_id: userModel.id}})
+        userModel = this._omitUndefined(userModel)
+        let res = await prisma.OAuthUsers.update({where: {id: userModel.id}, data: userModel});
+        // 改密、禁用或逻辑删除后旧会话必须立即失效，同时断开该用户的 WebSocket 长连接
+        if(_passwordChanged || userModel.status===status.disable || userModel.is_delete===isDelete.true){
+            await this.revokeTokens(userModel.id)
+            global.webSocket&&global.webSocket.closeUserClient(userModel.id)
         }
         return res
     }
 
-    createUser(userModel) {
+    async createUser(userModel) {
         userModel.id = randomUUID()
-        return prisma.$transaction([
+        if(isNonEmptyString(userModel.password)){
+            userModel.password = await hashPassword(userModel.password)
+        }
+        const res = await prisma.$transaction([
             prisma.OAuthUsers.create({
                 data: {
                     id: userModel.id,
@@ -229,21 +295,34 @@ export default class OAuthUsersService {
                 }
             })
         ])
+        return res
     }
 
-    delUser(ids,isPhysics=false){
-        if(isPhysics){
-            return prisma.$transaction([
+    async delUser(ids,isPhysics=false){
+        const _delRes = isPhysics?await prisma.$transaction([
                 prisma.UserRole.deleteMany({where:{user_id:{in:ids}}}),
                 prisma.OAuthTokens.deleteMany({where:{user_id:{in:ids}}}),
                 prisma.OAuthUsers.deleteMany({where:{id:{in:ids}}})
-            ])
-        }else{
-            return prisma.$transaction([
+            ]):await prisma.$transaction([
                 prisma.UserRole.updateMany({data:{is_delete: isDelete.true,}, where:{user_id:{in:ids}}}),
-                prisma.OAuthTokens.deleteMany({where:{user_id:{in:ids}}}),
                 prisma.OAuthUsers.updateMany({data: {is_delete: isDelete.true,}, where: {id:{in:ids}}}),
+                prisma.OAuthTokens.deleteMany({where:{user_id:{in:ids}}}),
             ])
+        for(let id of ids){
+            global.webSocket&&global.webSocket.closeUserClient(id)
         }
+        return _delRes
+    }
+
+    revokeTokens(userId){
+        return prisma.OAuthTokens.deleteMany({where: {user_id: userId}})
+    }
+
+    _omitUndefined(userModel){
+        let res = {}
+        for(let [key, value] of Object.entries(userModel)){
+            if(value!==undefined) res[key] = value
+        }
+        return res
     }
 }

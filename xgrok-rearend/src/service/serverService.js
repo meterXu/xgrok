@@ -5,8 +5,7 @@ import ServerModel from "../model/serverModel.js";
 import {Prisma} from "@prisma/client";
 import {query} from "koa-swagger-decorator";
 
-const {PrismaClient} = require("@prisma/client");
-const prisma = new PrismaClient();
+import prisma from "../utils/prisma.js"
 
 export default class ServerService {
     constructor() {

@@ -23,6 +23,10 @@ initLog()
 let server = null
 let sslOptions = null;
 const app = new Koa()
+// 链路为 Client -> 阿里云 DCDN -> Nginx -> Koa，共 2 层可信代理
+// koa 取 ips.slice(-maxIpsCount)[0]，默认为 2 才能拿到真实客户端 IP
+app.proxy = true
+app.maxIpsCount = Number(process.env.TRUST_PROXY_HOPS) || 2
 app.use(koaBody({multipart: true}));
 app.use(cors());
 app.use(koaStatic(path.resolve('static')))

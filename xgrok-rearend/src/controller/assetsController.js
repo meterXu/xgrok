@@ -6,6 +6,7 @@ import AssetsModel from "../model/assetsModel";
 import ResultModel from "../model/sys/resultModel";
 
 const tag = tags(['Assets'])
+const publicAssetNames = new Set(['qq_group_qr', 'wx_group_qr'])
 
 export default class AssetsController {
     constructor() {
@@ -40,6 +41,10 @@ export default class AssetsController {
     @query({...AssetsModel.swaggerDocument})
     async detailAssets(ctx){
         const assetsQuery = new AssetsModel(ctx.validatedQuery)
+        // 匿名访问仅允许查询公开白名单资源，防止枚举私有资源记录
+        if (!ctx.token && !publicAssetNames.has(assetsQuery.name)) {
+            return ctx.result(new ResultModel(null, '无权访问该资源！', false, 403))
+        }
         const assetsDetail = await this.assetsService.detailAssets(assetsQuery)
         const res = assetsDetail?new ResultModel(assetsDetail,null,true):new ResultModel(null,'未找到该数据！',false)
         ctx.result(res)
